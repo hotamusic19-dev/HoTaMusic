@@ -14,7 +14,7 @@ jobs:
           gradle-version: '8.7'
       - name: Proje dosyalari
         run: |
-          mkdir -p app/src/main/java/com/hota/music
+          mkdir -p app/src/main/java/com/hota/music app/src/main/res/drawable
           cat > settings.gradle <<'EOF'
           pluginManagement {
               repositories { google(); mavenCentral(); gradlePluginPortal() }
@@ -33,10 +33,20 @@ jobs:
                   applicationId 'com.hota.music'
                   minSdk 23
                   targetSdk 34
-                  versionCode 1
-                  versionName '1.0'
+                  versionCode 2
+                  versionName '1.1'
               }
           }
+          EOF
+          cat > app/src/main/res/drawable/icon.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#1ED760"
+                  android:pathData="M54,4a50,50 0,1 0,0.1 0z"/>
+              <path android:fillColor="#0E1117"
+                  android:pathData="M46,30L76,24L76,68a10,9 0,1 1,-6 -8L70,39L52,43L52,76a10,9 0,1 1,-6 -8z"/>
+          </vector>
           EOF
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
@@ -44,6 +54,7 @@ jobs:
               <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
                   android:maxSdkVersion="32"/>
               <application android:label="HoTa Music"
+                  android:icon="@drawable/icon"
                   android:theme="@android:style/Theme.Material.NoActionBar">
                   <activity android:name=".MainActivity" android:exported="true"
                       android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode">
@@ -61,51 +72,103 @@ jobs:
           import android.app.Activity;
           import android.content.ContentUris;
           import android.content.pm.PackageManager;
+          import android.content.res.ColorStateList;
           import android.database.Cursor;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.GradientDrawable;
           import android.media.MediaPlayer;
           import android.net.Uri;
-          import android.os.Build;
-          import android.os.Bundle;
+          import android.os.*;
           import android.provider.MediaStore;
-          import android.view.View;
+          import android.text.TextUtils;
+          import android.view.*;
           import android.widget.*;
           import java.util.ArrayList;
+          import java.util.Locale;
 
           public class MainActivity extends Activity {
+              static final int BG = 0xFF0E1117, CARD = 0xFF1A1F29,
+                      GREEN = 0xFF1ED760, WHITE = 0xFFFFFFFF, GRAY = 0xFF9AA4B2;
               private final ArrayList<String> names = new ArrayList<>();
+              private final ArrayList<String> artists = new ArrayList<>();
               private final ArrayList<Uri> uris = new ArrayList<>();
+              private final Handler handler = new Handler(Looper.getMainLooper());
               private MediaPlayer player;
               private int current = -1;
               private ListView list;
-              private TextView now;
-              private Button play;
+              private BaseAdapter adapter;
+              private TextView now, artist, time, play;
+              private SeekBar seek;
+
+              private final Runnable tick = new Runnable() {
+                  public void run() {
+                      if (player != null) {
+                          seek.setProgress(player.getCurrentPosition());
+                          time.setText(clock(player.getCurrentPosition())
+                                  + " / " + clock(player.getDuration()));
+                      }
+                      handler.postDelayed(this, 500);
+                  }
+              };
 
               @Override
               protected void onCreate(Bundle state) {
                   super.onCreate(state);
-                  LinearLayout root = new LinearLayout(this);
-                  root.setOrientation(LinearLayout.VERTICAL);
-                  root.setPadding(24, 48, 24, 24);
+                  getWindow().setStatusBarColor(BG);
+                  getWindow().setNavigationBarColor(CARD);
 
-                  TextView title = new TextView(this);
-                  title.setText("HoTa Music");
-                  title.setTextSize(26);
+                  LinearLayout root = column();
+                  root.setBackgroundColor(BG);
+
+                  TextView title = text("HoTa Music", 28, GREEN);
+                  title.setTypeface(Typeface.DEFAULT_BOLD);
+                  title.setPadding(dp(20), dp(20), dp(20), dp(12));
                   root.addView(title);
 
                   list = new ListView(this);
+                  list.setDivider(null);
                   root.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
                   list.setOnItemClickListener((a, v, pos, id) -> playSong(pos));
 
-                  now = new TextView(this);
-                  now.setTextSize(16);
-                  root.addView(now);
+                  LinearLayout panel = column();
+                  panel.setPadding(dp(16), dp(16), dp(16), dp(12));
+                  panel.setBackground(round(CARD, 24));
+
+                  now = text("Bir şarkı seçin", 17, WHITE);
+                  now.setGravity(Gravity.CENTER);
+                  single(now);
+                  panel.addView(now);
+                  artist = text("", 14, GRAY);
+                  artist.setGravity(Gravity.CENTER);
+                  single(artist);
+                  panel.addView(artist);
+
+                  seek = new SeekBar(this);
+                  seek.setProgressTintList(ColorStateList.valueOf(GREEN));
+                  seek.setThumbTintList(ColorStateList.valueOf(GREEN));
+                  seek.setPadding(dp(12), dp(14), dp(12), dp(6));
+                  seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                      public void onProgressChanged(SeekBar s, int p, boolean user) {
+                          if (user && player != null) player.seekTo(p);
+                      }
+                      public void onStartTrackingTouch(SeekBar s) {}
+                      public void onStopTrackingTouch(SeekBar s) {}
+                  });
+                  panel.addView(seek);
+                  time = text("0:00 / 0:00", 12, GRAY);
+                  time.setGravity(Gravity.CENTER);
+                  panel.addView(time);
 
                   LinearLayout row = new LinearLayout(this);
-                  button(row, "⏮", v -> playSong(current - 1));
-                  play = button(row, "▶", v -> toggle());
-                  button(row, "⏭", v -> playSong(current + 1));
-                  root.addView(row);
+                  row.setGravity(Gravity.CENTER);
+                  row.setPadding(0, dp(8), 0, 0);
+                  round(row, "\u23EE\uFE0E", 56, CARD, WHITE, v -> playSong(current - 1));
+                  play = round(row, "\u25B6\uFE0E", 72, GREEN, BG, v -> toggle());
+                  round(row, "\u23ED\uFE0E", 56, CARD, WHITE, v -> playSong(current + 1));
+                  panel.addView(row);
+                  root.addView(panel);
                   setContentView(root);
+                  handler.post(tick);
 
                   String perm = Build.VERSION.SDK_INT >= 33
                           ? "android.permission.READ_MEDIA_AUDIO"
@@ -114,13 +177,51 @@ jobs:
                   else requestPermissions(new String[]{perm}, 1);
               }
 
-              private Button button(LinearLayout row, String text, View.OnClickListener click) {
-                  Button b = new Button(this);
-                  b.setText(text);
-                  b.setTextSize(24);
+              private int dp(int v) {
+                  return (int) (v * getResources().getDisplayMetrics().density);
+              }
+
+              private LinearLayout column() {
+                  LinearLayout l = new LinearLayout(this);
+                  l.setOrientation(LinearLayout.VERTICAL);
+                  return l;
+              }
+
+              private TextView text(String s, int size, int color) {
+                  TextView t = new TextView(this);
+                  t.setText(s);
+                  t.setTextSize(size);
+                  t.setTextColor(color);
+                  return t;
+              }
+
+              private void single(TextView t) {
+                  t.setSingleLine(true);
+                  t.setEllipsize(TextUtils.TruncateAt.END);
+              }
+
+              private GradientDrawable round(int color, int radius) {
+                  GradientDrawable g = new GradientDrawable();
+                  g.setColor(color);
+                  g.setCornerRadius(dp(radius));
+                  return g;
+              }
+
+              private TextView round(LinearLayout row, String s, int size, int bg,
+                                     int color, View.OnClickListener click) {
+                  TextView b = text(s, size / 3, color);
+                  b.setGravity(Gravity.CENTER);
+                  b.setBackground(round(bg, size / 2));
                   b.setOnClickListener(click);
-                  row.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
+                  LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(size), dp(size));
+                  p.setMargins(dp(14), 0, dp(14), 0);
+                  row.addView(b, p);
                   return b;
+              }
+
+              private String clock(int ms) {
+                  int s = ms / 1000;
+                  return String.format(Locale.US, "%d:%02d", s / 60, s % 60);
               }
 
               @Override
@@ -131,17 +232,36 @@ jobs:
 
               private void load() {
                   Uri base = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
-                  String[] cols = {MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE};
+                  String[] cols = {MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE,
+                          MediaStore.Audio.Media.ARTIST};
                   try (Cursor c = getContentResolver().query(base, cols,
                           MediaStore.Audio.Media.IS_MUSIC + " != 0", null,
                           MediaStore.Audio.Media.TITLE)) {
                       while (c != null && c.moveToNext()) {
                           uris.add(ContentUris.withAppendedId(base, c.getLong(0)));
                           names.add(c.getString(1));
+                          String a = c.getString(2);
+                          artists.add(a == null || a.equals("<unknown>")
+                                  ? "Bilinmeyen sanatçı" : a);
                       }
                   }
-                  list.setAdapter(new ArrayAdapter<>(this,
-                          android.R.layout.simple_list_item_1, names));
+                  adapter = new BaseAdapter() {
+                      public int getCount() { return names.size(); }
+                      public Object getItem(int i) { return names.get(i); }
+                      public long getItemId(int i) { return i; }
+                      public View getView(int i, View old, ViewGroup parent) {
+                          LinearLayout item = column();
+                          item.setPadding(dp(20), dp(12), dp(20), dp(12));
+                          TextView n = text(names.get(i), 16, i == current ? GREEN : WHITE);
+                          single(n);
+                          TextView a = text(artists.get(i), 13, GRAY);
+                          single(a);
+                          item.addView(n);
+                          item.addView(a);
+                          return item;
+                      }
+                  };
+                  list.setAdapter(adapter);
                   if (names.isEmpty()) now.setText("Şarkı bulunamadı");
               }
 
@@ -149,14 +269,17 @@ jobs:
                   if (uris.isEmpty()) return;
                   current = (i + uris.size()) % uris.size();
                   release();
+                  adapter.notifyDataSetChanged();
                   try {
                       player = new MediaPlayer();
                       player.setDataSource(this, uris.get(current));
                       player.prepare();
                       player.setOnCompletionListener(m -> playSong(current + 1));
                       player.start();
+                      seek.setMax(player.getDuration());
                       now.setText(names.get(current));
-                      play.setText("⏸");
+                      artist.setText(artists.get(current));
+                      play.setText("\u23F8\uFE0E");
                   } catch (Exception e) {
                       release();
                       now.setText("Bu şarkı açılamadı");
@@ -168,21 +291,22 @@ jobs:
                       playSong(Math.max(current, 0));
                   } else if (player.isPlaying()) {
                       player.pause();
-                      play.setText("▶");
+                      play.setText("\u25B6\uFE0E");
                   } else {
                       player.start();
-                      play.setText("⏸");
+                      play.setText("\u23F8\uFE0E");
                   }
               }
 
               private void release() {
                   if (player != null) player.release();
                   player = null;
-                  play.setText("▶");
+                  play.setText("\u25B6\uFE0E");
               }
 
               @Override
               protected void onDestroy() {
+                  handler.removeCallbacks(tick);
                   release();
                   super.onDestroy();
               }
