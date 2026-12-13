@@ -433,4 +433,479 @@ jobs:
 
               private final ArrayList<PlayerService.Song> all = new ArrayList<>();
               private final ArrayList<PlayerService.Song> shown = new ArrayList<>();
-              private final Handler handler = n
+              private final Handler handler = new Handler(Looper.getMainLooper());
+              private final ExecutorService worker = Executors.newSingleThreadExecutor();
+              private final LruCache<Long, Bitmap> covers = new LruCache<Long, Bitmap>(8 * 1024 * 1024) {
+                  @Override
+                  protected int sizeOf(Long key, Bitmap b) { return b.getByteCount(); }
+              };
+              private final Set<Long> noCover = Collections.synchronizedSet(new HashSet<Long>());
+              private Set<String> favorites;
+              private PlayerService service;
+              private int tab;
+              private boolean dragging;
+
+              private BaseAdapter adapter;
+              private ListView list;
+              private TextView header, empty, miniTitle, miniArtist, miniPlay;
+              private TextView title, artist, elapsed, total, play, heart, shuffle, repeat;
+              private LinearLayout online, mini, full;
+              private ImageView miniArt, bigArt;
+              private SeekBar seek;
+              private final TextView[] tabs = new TextView[3];
+
+              private final ServiceConnection connection = new ServiceConnection() {
+                  public void onServiceConnected(ComponentName n, IBinder binder) {
+                      service = ((PlayerService.LocalBinder) binder).get();
+                      service.listener = MainActivity.this::refresh;
+                      refresh();
+                  }
+                  public void onServiceDisconnected(ComponentName n) { service = null; }
+              };
+
+              private final Runnable tick = new Runnable() {
+                  public void run() {
+                      if (service != null && !dragging) {
+                          seek.setMax(service.duration());
+                          seek.setProgress(service.position());
+                          elapsed.setText(clock(service.position()));
+                          total.setText(clock(service.duration()));
+                      }
+                      handler.postDelayed(this, 500);
+                  }
+              };
+
+              @Override
+              protected void onCreate(Bundle state) {
+                  super.onCreate(state);
+                  getWindow().setStatusBarColor(BG);
+                  getWindow().setNavigationBarColor(CARD);
+                  favorites = new HashSet<>(getPreferences(MODE_PRIVATE)
+                          .getStringSet("favorites", new HashSet<String>()));
+
+                  FrameLayout root = new FrameLayout(this);
+                  root.setBackgroundColor(BG);
+                  root.addView(buildMain(), new FrameLayout.LayoutParams(-1, -1));
+                  full = buildPlayer();
+                  full.setVisibility(View.GONE);
+                  root.addView(full, new FrameLayout.LayoutParams(-1, -1));
+                  setContentView(root);
+                  selectTab(0);
+
+                  bindService(new Intent(this, PlayerService.class), connection, BIND_AUTO_CREATE);
+                  handler.post(tick);
+                  askPermissions();
+              }
+
+              private LinearLayout buildMain() {
+                  LinearLayout main = column();
+
+                  header = text("", 28, WHITE);
+                  header.setTypeface(Typeface.DEFAULT_BOLD);
+                  header.setPadding(dp(20), dp(20), dp(20), dp(12));
+                  main.addView(header);
+
+                  FrameLayout content = new FrameLayout(this);
+                  list = new ListView(this);
+                  list.setDivider(null);
+                  adapter = buildAdapter();
+                  list.setAdapter(adapter);
+                  list.setOnItemClickListener((a, v, pos, id) -> select(pos));
+                  content.addView(list);
+
+                  empty = text("", 16, GRAY);
+                  empty.setGravity(Gravity.CENTER);
+                  empty.setPadding(dp(32), dp(32), dp(32), dp(32));
+                  content.addView(empty, new FrameLayout.LayoutParams(-1, -1));
+
+                  online = column();
+                  online.setGravity(Gravity.CENTER);
+                  TextView globe = text("\u25CE", 72, VIOLET);
+                  globe.setGravity(Gravity.CENTER);
+                  online.addView(globe);
+                  TextView soon = text("Online \u2013 Yakında", 22, WHITE);
+                  soon.setGravity(Gravity.CENTER);
+                  online.addView(soon);
+                  content.addView(online, new FrameLayout.LayoutParams(-1, -1));
+                  main.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+
+                  mini = new LinearLayout(this);
+                  mini.setGravity(Gravity.CENTER_VERTICAL);
+                  mini.setPadding(dp(10), dp(8), dp(10), dp(8));
+                  mini.setBackground(round(CARD, 18));
+                  miniArt = image(12);
+                  mini.addView(miniArt, new LinearLayout.LayoutParams(dp(48), dp(48)));
+                  LinearLayout names = column();
+                  names.setPadding(dp(12), 0, dp(8), 0);
+                  miniTitle = text("", 15, WHITE);
+                  miniArtist = text("", 13, GRAY);
+                  single(miniTitle);
+                  single(miniArtist);
+                  names.addView(miniTitle);
+                  names.addView(miniArtist);
+                  mini.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
+                  miniPlay = circle("", 48, ACCENT, WHITE);
+                  miniPlay.setOnClickListener(v -> { if (service != null) service.toggle(); });
+                  mini.addView(miniPlay, new LinearLayout.LayoutParams(dp(48), dp(48)));
+                  mini.setOnClickListener(v -> openPlayer());
+                  mini.setVisibility(View.GONE);
+                  LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(-1, -2);
+                  mp.setMargins(dp(10), dp(4), dp(10), dp(6));
+                  main.addView(mini, mp);
+
+                  LinearLayout bar = new LinearLayout(this);
+                  bar.setBackgroundColor(CARD);
+                  String[] labels = {"\u266B\nŞarkılar", "\u2665\uFE0E\nFavoriler", "\u25CE\nOnline"};
+                  for (int i = 0; i < 3; i++) {
+                      final int n = i;
+                      tabs[i] = text(labels[i], 13, GRAY);
+                      tabs[i].setGravity(Gravity.CENTER);
+                      tabs[i].setPadding(0, dp(8), 0, dp(10));
+                      tabs[i].setOnClickListener(v -> selectTab(n));
+                      bar.addView(tabs[i], new LinearLayout.LayoutParams(0, -2, 1));
+                  }
+                  main.addView(bar);
+                  return main;
+              }
+
+              private LinearLayout buildPlayer() {
+                  LinearLayout page = column();
+                  GradientDrawable gradient = new GradientDrawable(
+                          GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xFF3A2175, BG});
+                  page.setBackground(gradient);
+                  page.setClickable(true);
+                  page.setPadding(dp(24), dp(12), dp(24), dp(20));
+
+                  TextView down = text("\u2304", 30, WHITE);
+                  down.setPadding(0, 0, dp(32), dp(8));
+                  down.setOnClickListener(v -> closePlayer());
+                  page.addView(down, new LinearLayout.LayoutParams(-2, -2));
+
+                  bigArt = image(28);
+                  bigArt.setAdjustViewBounds(true);
+                  page.addView(bigArt, new LinearLayout.LayoutParams(-1, 0, 1));
+
+                  LinearLayout info = new LinearLayout(this);
+                  info.setGravity(Gravity.CENTER_VERTICAL);
+                  info.setPadding(0, dp(20), 0, dp(8));
+                  LinearLayout names = column();
+                  title = text("", 22, WHITE);
+                  title.setTypeface(Typeface.DEFAULT_BOLD);
+                  artist = text("", 15, GRAY);
+                  single(title);
+                  single(artist);
+                  names.addView(title);
+                  names.addView(artist);
+                  info.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
+                  heart = text("", 32, ACCENT);
+                  heart.setPadding(dp(16), 0, 0, 0);
+                  heart.setOnClickListener(v -> toggleFavorite());
+                  info.addView(heart);
+                  page.addView(info);
+
+                  seek = new SeekBar(this);
+                  seek.setProgressTintList(ColorStateList.valueOf(ACCENT));
+                  seek.setThumbTintList(ColorStateList.valueOf(ACCENT));
+                  seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                      public void onProgressChanged(SeekBar s, int p, boolean user) {
+                          if (user) elapsed.setText(clock(p));
+                      }
+                      public void onStartTrackingTouch(SeekBar s) { dragging = true; }
+                      public void onStopTrackingTouch(SeekBar s) {
+                          dragging = false;
+                          if (service != null) service.seek(s.getProgress());
+                      }
+                  });
+                  page.addView(seek);
+                  LinearLayout times = new LinearLayout(this);
+                  elapsed = text("0:00", 12, GRAY);
+                  total = text("0:00", 12, GRAY);
+                  total.setGravity(Gravity.END);
+                  times.addView(elapsed, new LinearLayout.LayoutParams(0, -2, 1));
+                  times.addView(total, new LinearLayout.LayoutParams(0, -2, 1));
+                  page.addView(times);
+
+                  LinearLayout row = new LinearLayout(this);
+                  row.setGravity(Gravity.CENTER_VERTICAL);
+                  row.setPadding(0, dp(16), 0, 0);
+                  shuffle = control(row, "\u21C4", 48, 0, () -> {
+                      service.shuffle = !service.shuffle;
+                      refresh();
+                  });
+                  control(row, "\u23EE\uFE0E", 56, CARD, () -> service.previous());
+                  play = control(row, "", 76, ACCENT, () -> service.toggle());
+                  control(row, "\u23ED\uFE0E", 56, CARD, () -> service.next());
+                  repeat = control(row, "\u21BB", 48, 0, () -> {
+                      service.repeatOne = !service.repeatOne;
+                      refresh();
+                  });
+                  page.addView(row);
+                  return page;
+              }
+
+              private TextView control(LinearLayout row, String s, int size, int bg, Runnable click) {
+                  TextView b = circle(s, size, bg, WHITE);
+                  b.setOnClickListener(v -> { if (service != null) click.run(); });
+                  LinearLayout cell = new LinearLayout(this);
+                  cell.setGravity(Gravity.CENTER);
+                  cell.addView(b, new LinearLayout.LayoutParams(dp(size), dp(size)));
+                  row.addView(cell, new LinearLayout.LayoutParams(0, -2, 1));
+                  return b;
+              }
+
+              private BaseAdapter buildAdapter() {
+                  return new BaseAdapter() {
+                      public int getCount() { return shown.size(); }
+                      public Object getItem(int i) { return shown.get(i); }
+                      public long getItemId(int i) { return shown.get(i).id; }
+                      public View getView(int i, View old, ViewGroup parent) {
+                          PlayerService.Song song = shown.get(i);
+                          LinearLayout row = (LinearLayout) old;
+                          if (row == null) {
+                              row = new LinearLayout(MainActivity.this);
+                              row.setGravity(Gravity.CENTER_VERTICAL);
+                              row.setPadding(dp(16), dp(8), dp(16), dp(8));
+                              row.addView(image(12), new LinearLayout.LayoutParams(dp(54), dp(54)));
+                              LinearLayout names = column();
+                              names.setPadding(dp(14), 0, 0, 0);
+                              TextView n = text("", 16, WHITE);
+                              TextView a = text("", 13, GRAY);
+                              single(n);
+                              single(a);
+                              names.addView(n);
+                              names.addView(a);
+                              row.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
+                          }
+                          loadCover((ImageView) row.getChildAt(0), song);
+                          LinearLayout names = (LinearLayout) row.getChildAt(1);
+                          TextView n = (TextView) names.getChildAt(0);
+                          n.setText(song.title);
+                          boolean now = service != null && service.current() != null
+                                  && service.current().id == song.id;
+                          n.setTextColor(now ? ACCENT : WHITE);
+                          ((TextView) names.getChildAt(1)).setText(song.artist);
+                          return row;
+                      }
+                  };
+              }
+
+              private void loadCover(ImageView view, PlayerService.Song song) {
+                  view.setTag(song.id);
+                  Bitmap cached = covers.get(song.id);
+                  if (cached != null) {
+                      view.setImageBitmap(cached);
+                      return;
+                  }
+                  view.setImageResource(R.drawable.icon);
+                  if (noCover.contains(song.id)) return;
+                  worker.execute(() -> {
+                      if (!Long.valueOf(song.id).equals(view.getTag())) return;
+                      Bitmap b = PlayerService.cover(getApplicationContext(), song.uri, dp(54));
+                      if (b == null) {
+                          noCover.add(song.id);
+                          return;
+                      }
+                      covers.put(song.id, b);
+                      handler.post(() -> {
+                          if (Long.valueOf(song.id).equals(view.getTag())) view.setImageBitmap(b);
+                      });
+                  });
+              }
+
+              private void select(int pos) {
+                  if (service == null) return;
+                  PlayerService.Song now = service.current();
+                  if (now != null && now.id == shown.get(pos).id) openPlayer();
+                  else service.play(shown, pos);
+              }
+
+              private void selectTab(int n) {
+                  tab = n;
+                  for (int i = 0; i < 3; i++) tabs[i].setTextColor(i == n ? ACCENT : GRAY);
+                  header.setText(n == 0 ? "HoTa Music" : n == 1 ? "Favoriler" : "Online");
+                  filter();
+              }
+
+              private void filter() {
+                  shown.clear();
+                  for (PlayerService.Song s : all) {
+                      if (tab == 0 || tab == 1 && favorites.contains(String.valueOf(s.id))) shown.add(s);
+                  }
+                  adapter.notifyDataSetChanged();
+                  online.setVisibility(tab == 2 ? View.VISIBLE : View.GONE);
+                  list.setVisibility(tab == 2 ? View.GONE : View.VISIBLE);
+                  empty.setVisibility(tab != 2 && shown.isEmpty() ? View.VISIBLE : View.GONE);
+                  empty.setText(tab == 1 ? "Henüz favori yok.\nÇalan şarkıda \u2661 işaretine basın."
+                          : "Şarkı bulunamadı");
+              }
+
+              private void toggleFavorite() {
+                  if (service == null || service.current() == null) return;
+                  String id = String.valueOf(service.current().id);
+                  if (!favorites.remove(id)) favorites.add(id);
+                  getPreferences(MODE_PRIVATE).edit()
+                          .putStringSet("favorites", new HashSet<>(favorites)).apply();
+                  filter();
+                  refresh();
+              }
+
+              private void refresh() {
+                  adapter.notifyDataSetChanged();
+                  PlayerService.Song song = service == null ? null : service.current();
+                  if (song == null) {
+                      mini.setVisibility(View.GONE);
+                      closePlayer();
+                      return;
+                  }
+                  mini.setVisibility(View.VISIBLE);
+                  miniTitle.setText(song.title);
+                  miniArtist.setText(song.artist);
+                  title.setText(song.title);
+                  artist.setText(song.artist);
+                  Bitmap art = service.art();
+                  if (art != null) {
+                      miniArt.setImageBitmap(art);
+                      bigArt.setImageBitmap(art);
+                  } else {
+                      miniArt.setImageResource(R.drawable.icon);
+                      bigArt.setImageResource(R.drawable.icon);
+                  }
+                  String symbol = service.isPlaying() ? "\u23F8\uFE0E" : "\u25B6\uFE0E";
+                  play.setText(symbol);
+                  miniPlay.setText(symbol);
+                  heart.setText(favorites.contains(String.valueOf(song.id))
+                          ? "\u2665\uFE0E" : "\u2661");
+                  shuffle.setTextColor(service.shuffle ? ACCENT : GRAY);
+                  repeat.setTextColor(service.repeatOne ? ACCENT : GRAY);
+              }
+
+              private void openPlayer() {
+                  if (full.getVisibility() == View.VISIBLE) return;
+                  full.setVisibility(View.VISIBLE);
+                  full.setTranslationY(getResources().getDisplayMetrics().heightPixels);
+                  full.animate().translationY(0).setDuration(280).start();
+              }
+
+              private void closePlayer() {
+                  full.animate().cancel();
+                  full.setVisibility(View.GONE);
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (full.getVisibility() == View.VISIBLE) closePlayer();
+                  else moveTaskToBack(true);
+              }
+
+              private String audioPermission() {
+                  return Build.VERSION.SDK_INT >= 33 ? "android.permission.READ_MEDIA_AUDIO"
+                          : "android.permission.READ_EXTERNAL_STORAGE";
+              }
+
+              private void askPermissions() {
+                  if (checkSelfPermission(audioPermission()) == PackageManager.PERMISSION_GRANTED) {
+                      load();
+                  }
+                  ArrayList<String> need = new ArrayList<>();
+                  need.add(audioPermission());
+                  if (Build.VERSION.SDK_INT >= 33) need.add("android.permission.POST_NOTIFICATIONS");
+                  for (int i = need.size() - 1; i >= 0; i--) {
+                      if (checkSelfPermission(need.get(i)) == PackageManager.PERMISSION_GRANTED) need.remove(i);
+                  }
+                  if (!need.isEmpty()) requestPermissions(need.toArray(new String[0]), 1);
+              }
+
+              @Override
+              public void onRequestPermissionsResult(int code, String[] p, int[] result) {
+                  if (checkSelfPermission(audioPermission()) == PackageManager.PERMISSION_GRANTED) load();
+                  else empty.setText("Şarkılar için izin gerekli");
+              }
+
+              private void load() {
+                  all.clear();
+                  Uri base = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
+                  String[] cols = {MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE,
+                          MediaStore.Audio.Media.ARTIST};
+                  try (Cursor c = getContentResolver().query(base, cols,
+                          MediaStore.Audio.Media.IS_MUSIC + " != 0", null,
+                          MediaStore.Audio.Media.TITLE)) {
+                      while (c != null && c.moveToNext()) {
+                          PlayerService.Song s = new PlayerService.Song();
+                          s.id = c.getLong(0);
+                          s.title = c.getString(1);
+                          s.artist = c.getString(2);
+                          if (s.artist == null || s.artist.equals("<unknown>")) {
+                              s.artist = "Bilinmeyen sanatçı";
+                          }
+                          s.uri = ContentUris.withAppendedId(base, s.id);
+                          all.add(s);
+                      }
+                  }
+                  filter();
+              }
+
+              private int dp(int v) {
+                  return (int) (v * getResources().getDisplayMetrics().density);
+              }
+
+              private LinearLayout column() {
+                  LinearLayout l = new LinearLayout(this);
+                  l.setOrientation(LinearLayout.VERTICAL);
+                  return l;
+              }
+
+              private TextView text(String s, int size, int color) {
+                  TextView t = new TextView(this);
+                  t.setText(s);
+                  t.setTextSize(size);
+                  t.setTextColor(color);
+                  return t;
+              }
+
+              private void single(TextView t) {
+                  t.setSingleLine(true);
+                  t.setEllipsize(TextUtils.TruncateAt.END);
+              }
+
+              private GradientDrawable round(int color, int radius) {
+                  GradientDrawable g = new GradientDrawable();
+                  g.setColor(color);
+                  g.setCornerRadius(dp(radius));
+                  return g;
+              }
+
+              private ImageView image(int radius) {
+                  ImageView v = new ImageView(this);
+                  v.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                  v.setBackground(round(CARD, radius));
+                  v.setClipToOutline(true);
+                  return v;
+              }
+
+              private TextView circle(String s, int size, int bg, int color) {
+                  TextView b = text(s, size / 3, color);
+                  b.setGravity(Gravity.CENTER);
+                  b.setBackground(round(bg, size / 2));
+                  return b;
+              }
+
+              private String clock(int ms) {
+                  int s = ms / 1000;
+                  return String.format(Locale.US, "%d:%02d", s / 60, s % 60);
+              }
+
+              @Override
+              protected void onDestroy() {
+                  handler.removeCallbacksAndMessages(null);
+                  worker.shutdownNow();
+                  if (service != null) service.listener = null;
+                  unbindService(connection);
+                  super.onDestroy();
+              }
+          }
+          EOF
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HoTaMusic-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
