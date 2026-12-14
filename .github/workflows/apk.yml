@@ -40,9 +40,9 @@ jobs:
               defaultConfig {
                   applicationId 'com.hota.music'
                   minSdk 23
-                  targetSdk 34
-                  versionCode 6
-                  versionName '4.0'
+                  targetSdk 30
+                  versionCode 7
+                  versionName '5.0'
               }
               signingConfigs {
                   hota {
@@ -59,8 +59,7 @@ jobs:
           cat > app/src/main/AndroidManifest.xml <<'HOTA_EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/>
-              <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
-                  android:maxSdkVersion="32"/>
+              <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"/>
               <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
                   android:maxSdkVersion="29"/>
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
@@ -212,8 +211,8 @@ jobs:
           <ImageView android:id="@+id/bg" android:layout_width="match_parent" android:layout_height="match_parent"
               android:scaleType="fitXY" android:src="@drawable/widget_bg" android:contentDescription="background"/>
           <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-              android:gravity="center_vertical" android:orientation="horizontal" android:padding="5dp">
-          <ImageView android:id="@+id/cover" android:layout_width="36dp" android:layout_height="36dp"
+              android:gravity="center_vertical" android:orientation="horizontal" android:paddingStart="10dp" android:paddingEnd="6dp" android:paddingTop="8dp" android:paddingBottom="8dp">
+          <ImageView android:id="@+id/cover" android:layout_width="48dp" android:layout_height="48dp"
               android:scaleType="centerCrop" android:src="@drawable/icon" android:contentDescription="cover"/>
           <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
               android:orientation="vertical" android:paddingStart="10dp" android:paddingEnd="4dp">
@@ -238,7 +237,7 @@ jobs:
           <ImageView android:id="@+id/bg" android:layout_width="match_parent" android:layout_height="match_parent"
               android:scaleType="fitXY" android:src="@drawable/widget_bg" android:contentDescription="background"/>
           <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-              android:orientation="vertical" android:padding="12dp">
+              android:orientation="vertical" android:padding="14dp">
           <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
               android:gravity="center_vertical" android:orientation="horizontal">
           <ImageView android:id="@+id/cover" android:layout_width="56dp" android:layout_height="56dp"
@@ -332,12 +331,26 @@ jobs:
               <string name="search">Ara</string>
           </resources>
           HOTA_EOF
+          mkdir -p app/src/main/res/values-v26
+          cat > app/src/main/res/values-v26/styles.xml <<'HOTA_EOF'
+          <resources>
+              <style name="HotaDark" parent="android:Theme.Material.NoActionBar"><item name="android:autofilledHighlight">@android:color/transparent</item></style>
+              <style name="HotaLight" parent="android:Theme.Material.Light.NoActionBar"><item name="android:autofilledHighlight">@android:color/transparent</item></style>
+          </resources>
+          HOTA_EOF
           mkdir -p app/src/main/res/values
           cat > app/src/main/res/values/strings.xml <<'HOTA_EOF'
           <resources>
               <string name="shuffle">Garyşyk çal</string>
               <string name="favorites">Halanlar</string>
               <string name="search">Gözle</string>
+          </resources>
+          HOTA_EOF
+          mkdir -p app/src/main/res/values
+          cat > app/src/main/res/values/styles.xml <<'HOTA_EOF'
+          <resources>
+              <style name="HotaDark" parent="android:Theme.Material.NoActionBar"></style>
+              <style name="HotaLight" parent="android:Theme.Material.Light.NoActionBar"></style>
           </resources>
           HOTA_EOF
           mkdir -p app/src/main/res/xml
@@ -395,8 +408,14 @@ jobs:
               static String name(Context c) { return Store.prefs(c).getString("fb_name", ""); }
               static String uid(Context c) { return Store.prefs(c).getString("fb_uid", ""); }
 
+              /** GET without a body, POST with one. */
               static String http(String url, String type, String body) throws IOException {
+                  return send(body == null ? "GET" : "POST", url, type, body);
+              }
+
+              static String send(String method, String url, String type, String body) throws IOException {
                   HttpURLConnection h = (HttpURLConnection) new URL(url).openConnection();
+                  h.setRequestMethod(method);
                   h.setConnectTimeout(20000);
                   h.setReadTimeout(30000);
                   h.setRequestProperty("User-Agent", "HoTaMusic");
@@ -439,6 +458,7 @@ jobs:
               }
 
               private static void keep(Context c, JSONObject r, boolean verified) throws JSONException {
+                  forget();
                   Store.prefs(c).edit()
                           .putString("fb_refresh", r.getString("refreshToken"))
                           .putString("fb_email", r.getString("email"))
@@ -461,17 +481,27 @@ jobs:
                   check(c);
               }
 
-              private static String token(Context c) throws Exception {
+              private static String cached;
+              private static long until;
+
+              /** A recent sign-in token, asked again after most of its hour has passed. */
+              static synchronized String token(Context c) throws Exception {
+                  if (cached != null && System.currentTimeMillis() < until) return cached;
                   String refresh = Store.prefs(c).getString("fb_refresh", "");
                   JSONObject r = new JSONObject(http("https://securetoken.googleapis.com/v1/token?key=" + KEY,
                           "application/x-www-form-urlencoded",
                           "grant_type=refresh_token&refresh_token=" + URLEncoder.encode(refresh, "UTF-8")));
                   Store.prefs(c).edit().putString("fb_refresh", r.getString("refresh_token")).apply();
-                  return r.getString("id_token");
+                  cached = r.getString("id_token");
+                  until = System.currentTimeMillis() + 45 * 60000;
+                  return cached;
               }
+
+              private static synchronized void forget() { cached = null; }
 
               /** Asks the server whether the address is confirmed by now. */
               static boolean check(Context c) throws Exception {
+                  forget();
                   JSONObject user = call("lookup", new JSONObject().put("idToken", token(c)))
                           .getJSONArray("users").getJSONObject(0);
                   boolean verified = user.optBoolean("emailVerified");
@@ -500,6 +530,7 @@ jobs:
               }
 
               static void logout(Context c) {
+                  forget();
                   SharedPreferences.Editor e = Store.prefs(c).edit();
                   for (String k : new String[]{"fb_refresh", "fb_email", "fb_uid", "fb_name",
                           "fb_verified"}) e.remove(k);
@@ -915,6 +946,270 @@ jobs:
               }
           }
           HOTA_EOF
+      - name: Dosyalar 4
+        run: |
+          mkdir -p app/src/main/java/com/hota/music
+          cat > app/src/main/java/com/hota/music/Fingerprint.java <<'HOTA_EOF'
+          package com.hota.music;
+
+          /**
+           * Acoustic fingerprint compatible with AcoustID: a Java port of the default algorithm of
+           * Chromaprint by Lukas Lalinsky (MIT license). Input is mono 16 bit sound.
+           */
+          final class Fingerprint {
+              private static final int RATE = 11025, FRAME = 4096, STEP = FRAME / 3;
+
+              // filter type, lowest band, bands, frames
+              private static final int[][] FILTERS = {
+                      {0, 4, 3, 15}, {4, 4, 6, 15}, {1, 0, 4, 16}, {3, 8, 2, 12},
+                      {3, 4, 4, 8}, {4, 0, 3, 5}, {1, 2, 2, 9}, {2, 7, 3, 4},
+                      {2, 6, 2, 16}, {2, 1, 3, 2}, {5, 10, 1, 15}, {3, 6, 2, 10},
+                      {2, 1, 1, 14}, {3, 5, 6, 4}, {1, 9, 2, 12}, {3, 4, 2, 14}};
+              private static final double[][] LIMITS = {
+                      {1.98215, 2.35817, 2.63523}, {-1.03809, -0.651211, -0.282167},
+                      {-0.298702, 0.119262, 0.558497}, {-0.105439, 0.0153946, 0.135898},
+                      {-0.142891, 0.0258736, 0.200632}, {-0.826319, -0.590612, -0.368214},
+                      {-0.557409, -0.233035, 0.0534525}, {-0.0646826, 0.00620476, 0.0784847},
+                      {-0.192387, -0.029699, 0.215855}, {-0.0397818, -0.00568076, 0.0292026},
+                      {-0.53823, -0.369934, -0.190235}, {-0.124877, 0.0296483, 0.139239},
+                      {-0.101475, 0.0225617, 0.231971}, {-0.0799915, -0.00729616, 0.063262},
+                      {-0.272556, 0.019424, 0.302559}, {-0.164292, -0.0321188, 0.0846339}};
+
+              static String of(short[] sound, int length, int rate) {
+                  if (rate != RATE) {
+                      sound = resample(sound, length, rate);
+                      length = sound.length;
+                  }
+                  double[][] image = integral(chroma(sound, length));
+                  int count = image.length - 1 - 16 + 1;
+                  if (count <= 0) return null;
+                  int[] print = new int[count];
+                  int[] gray = {0, 1, 3, 2};
+                  for (int x = 0; x < count; x++) {
+                      int bits = 0;
+                      for (int i = 0; i < 16; i++) {
+                          double v = apply(image, FILTERS[i], x);
+                          double[] t = LIMITS[i];
+                          int q = v < t[1] ? (v < t[0] ? 0 : 1) : (v < t[2] ? 2 : 3);
+                          bits = (bits << 2) | gray[q];
+                      }
+                      print[x] = bits;
+                  }
+                  return encode(print);
+              }
+
+              /** Windowed sinc resampling to the rate the fingerprint expects. */
+              private static short[] resample(short[] in, int length, int rate) {
+                  double factor = Math.min(RATE * 0.8 / rate, 1.0);
+                  int taps = (int) Math.ceil(16 / factor);
+                  int phases = 256, center = (taps - 1) / 2;
+                  double[][] bank = new double[phases][taps];
+                  for (int p = 0; p < phases; p++) {
+                      double sum = 0;
+                      for (int i = 0; i < taps; i++) {
+                          double x = Math.PI * (i - center - p / (double) phases) * factor;
+                          double y = x == 0 ? 1 : Math.sin(x) / x;
+                          double w = 2 * x / (factor * taps * Math.PI);
+                          y *= bessel(9 * Math.sqrt(Math.max(1 - w * w, 0)));
+                          bank[p][i] = y;
+                          sum += y;
+                      }
+                      for (int i = 0; i < taps; i++) bank[p][i] /= sum;
+                  }
+                  short[] out = new short[(int) ((long) length * RATE / rate)];
+                  for (int n = 0; n < out.length; n++) {
+                      long at = (long) n * rate * phases / RATE;
+                      int start = (int) (at / phases) - center;
+                      double[] f = bank[(int) (at % phases)];
+                      double v = 0;
+                      for (int i = 0; i < taps; i++) {
+                          int k = start + i;
+                          if (k < 0) k = -k;
+                          if (k < length) v += in[k] * f[i];
+                      }
+                      out[n] = (short) Math.max(-32768, Math.min(32767, Math.round(v)));
+                  }
+                  return out;
+              }
+
+              private static double bessel(double x) {
+                  double v = 1, t = 1;
+                  x = x * x / 4;
+                  for (int i = 1; i < 50; i++) {
+                      t *= x / (i * i);
+                      v += t;
+                  }
+                  return v;
+              }
+
+              /** Energy of the twelve notes over time, smoothed and normalized. */
+              private static double[][] chroma(short[] sound, int length) {
+                  int frames = length < FRAME ? 0 : (length - FRAME) / STEP + 1;
+                  double[] window = new double[FRAME], re = new double[FRAME], im = new double[FRAME];
+                  for (int i = 0; i < FRAME; i++) {
+                      window[i] = (0.54 - 0.46 * Math.cos(i * 2 * Math.PI / (FRAME - 1))) / 32767.0;
+                  }
+                  double[] cos = new double[FRAME / 2], sin = new double[FRAME / 2];
+                  for (int i = 0; i < FRAME / 2; i++) {
+                      cos[i] = Math.cos(-2 * Math.PI * i / FRAME);
+                      sin[i] = Math.sin(-2 * Math.PI * i / FRAME);
+                  }
+                  int low = Math.max(1, (int) Math.round(FRAME * 28.0 / RATE));
+                  int high = Math.min(FRAME / 2, (int) Math.round(FRAME * 3520.0 / RATE));
+                  int[] note = new int[high];
+                  for (int i = low; i < high; i++) {
+                      double octave = Math.log((double) i * RATE / FRAME / 27.5) / Math.log(2);
+                      note[i] = (int) (12 * (octave - Math.floor(octave)));
+                  }
+                  double[][] raw = new double[frames][12];
+                  for (int f = 0; f < frames; f++) {
+                      for (int i = 0, j = 0; i < FRAME; i++) {
+                          re[j] = sound[f * STEP + i] * window[i];
+                          im[j] = 0;
+                          int bit = FRAME >> 1;              // next index in bit reversed order
+                          while (bit > 0 && (j & bit) != 0) {
+                              j ^= bit;
+                              bit >>= 1;
+                          }
+                          j |= bit;
+                      }
+                      for (int size = 2; size <= FRAME; size <<= 1) {
+                          int half = size / 2, step = FRAME / size;
+                          for (int a = 0; a < FRAME; a += size) {
+                              for (int k = 0; k < half; k++) {
+                                  int p = a + k, q = p + half;
+                                  double wr = cos[k * step], wi = sin[k * step];
+                                  double tr = re[q] * wr - im[q] * wi, ti = re[q] * wi + im[q] * wr;
+                                  re[q] = re[p] - tr;
+                                  im[q] = im[p] - ti;
+                                  re[p] += tr;
+                                  im[p] += ti;
+                              }
+                          }
+                      }
+                      for (int i = low; i < high; i++) raw[f][note[i]] += re[i] * re[i] + im[i] * im[i];
+                  }
+                  double[] smooth = {0.25, 0.75, 1.0, 0.75, 0.25};
+                  double[][] out = new double[Math.max(0, frames - 4)][12];
+                  for (int f = 0; f < out.length; f++) {
+                      double norm = 0;
+                      for (int n = 0; n < 12; n++) {
+                          for (int k = 0; k < 5; k++) out[f][n] += raw[f + k][n] * smooth[k];
+                          norm += out[f][n] * out[f][n];
+                      }
+                      norm = Math.sqrt(norm);
+                      for (int n = 0; n < 12; n++) out[f][n] = norm < 0.01 ? 0 : out[f][n] / norm;
+                  }
+                  return out;
+              }
+
+              private static double[][] integral(double[][] rows) {
+                  double[][] sum = new double[rows.length + 1][13];
+                  for (int r = 0; r < rows.length; r++) {
+                      double line = 0;
+                      for (int c = 0; c < 12; c++) {
+                          line += rows[r][c];
+                          sum[r + 1][c + 1] = sum[r][c + 1] + line;
+                      }
+                  }
+                  return sum;
+              }
+
+              private static double area(double[][] s, int x1, int y1, int x2, int y2) {
+                  if (x1 == x2 || y1 == y2) return 0;
+                  return s[x2][y2] - s[x1][y2] - s[x2][y1] + s[x1][y1];
+              }
+
+              private static double apply(double[][] s, int[] f, int x) {
+                  int y = f[1], h = f[2], w = f[3];
+                  int w2 = w / 2, h2 = h / 2, w3 = w / 3, h3 = h / 3;
+                  double a, b;
+                  switch (f[0]) {
+                      case 0:
+                          a = area(s, x, y, x + w, y + h);
+                          b = 0;
+                          break;
+                      case 1:
+                          a = area(s, x, y + h2, x + w, y + h);
+                          b = area(s, x, y, x + w, y + h2);
+                          break;
+                      case 2:
+                          a = area(s, x + w2, y, x + w, y + h);
+                          b = area(s, x, y, x + w2, y + h);
+                          break;
+                      case 3:
+                          a = area(s, x, y + h2, x + w2, y + h) + area(s, x + w2, y, x + w, y + h2);
+                          b = area(s, x, y, x + w2, y + h2) + area(s, x + w2, y + h2, x + w, y + h);
+                          break;
+                      case 4:
+                          a = area(s, x, y + h3, x + w, y + 2 * h3);
+                          b = area(s, x, y, x + w, y + h3) + area(s, x, y + 2 * h3, x + w, y + h);
+                          break;
+                      default:
+                          a = area(s, x + w3, y, x + 2 * w3, y + h);
+                          b = area(s, x, y, x + w3, y + h) + area(s, x + 2 * w3, y, x + w, y + h);
+                  }
+                  return Math.log((1 + a) / (1 + b));
+              }
+
+              /** Chromaprint's compressed form, written as URL safe base64. */
+              private static String encode(int[] print) {
+                  java.io.ByteArrayOutputStream normal = new java.io.ByteArrayOutputStream();
+                  java.io.ByteArrayOutputStream large = new java.io.ByteArrayOutputStream();
+                  int previous = 0;
+                  for (int value : print) {
+                      int x = value ^ previous;
+                      previous = value;
+                      for (int bit = 1, last = 0; x != 0; x >>>= 1, bit++) {
+                          if ((x & 1) == 0) continue;
+                          int d = bit - last;
+                          if (d >= 7) {
+                              normal.write(7);
+                              large.write(d - 7);
+                          } else {
+                              normal.write(d);
+                          }
+                          last = bit;
+                      }
+                      normal.write(0);
+                  }
+                  java.io.ByteArrayOutputStream all = new java.io.ByteArrayOutputStream();
+                  all.write(1);
+                  all.write(print.length >> 16);
+                  all.write(print.length >> 8);
+                  all.write(print.length);
+                  pack(all, normal.toByteArray(), 3);
+                  pack(all, large.toByteArray(), 5);
+                  byte[] d = all.toByteArray();
+                  String chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+                  StringBuilder out = new StringBuilder();
+                  int hold = 0, bits = 0;
+                  for (byte b : d) {
+                      hold = (hold << 8) | (b & 255);
+                      bits += 8;
+                      while (bits >= 6) out.append(chars.charAt((hold >> (bits -= 6)) & 63));
+                  }
+                  if (bits > 0) out.append(chars.charAt((hold << (6 - bits)) & 63));
+                  return out.toString();
+              }
+
+              private static void pack(java.io.ByteArrayOutputStream out, byte[] values, int size) {
+                  int hold = 0, bits = 0;
+                  for (byte v : values) {
+                      hold |= (v & ((1 << size) - 1)) << bits;
+                      bits += size;
+                      while (bits >= 8) {
+                          out.write(hold & 255);
+                          hold >>>= 8;
+                          bits -= 8;
+                      }
+                  }
+                  if (bits > 0) out.write(hold & 255);
+              }
+          }
+          HOTA_EOF
+      - name: Dosyalar 5
+        run: |
           mkdir -p app/src/main/java/com/hota/music
           cat > app/src/main/java/com/hota/music/Ic.java <<'HOTA_EOF'
           package com.hota.music;
@@ -927,7 +1222,8 @@ jobs:
               static final int PLAY = 0, PAUSE = 1, NEXT = 2, PREV = 3, SHUFFLE = 4, REPEAT = 5,
                       REPEAT_ONE = 6, HEART = 7, HEART_FULL = 8, DOWN = 9, SEARCH = 10, MORE = 11,
                       PLUS = 12, CLOSE = 13, GEAR = 14, NOTE = 15, GLOBE = 16, QUEUE = 17,
-                      EQ = 18, TIMER = 19, SPEED = 20, LYRICS = 21, HELP = 22;
+                      EQ = 18, TIMER = 19, SPEED = 20, LYRICS = 21, HELP = 22, SHARE = 23, DOWNLOAD = 24, CHECK = 25,
+                      PLAYS = 26, MAIL = 27, LOCK = 28, EYE = 29, EYE_OFF = 30, WAVE = 31;
 
               private final int kind;
               private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -1075,6 +1371,51 @@ jobs:
                           seg(c, 5, 14, 19, 14);
                           seg(c, 5, 18, 12, 18);
                           break;
+                      case SHARE:
+                          c.drawCircle(6, 12, 2.6f, line);
+                          c.drawCircle(17, 5.5f, 2.6f, line);
+                          c.drawCircle(17, 18.5f, 2.6f, line);
+                          seg(c, 8.4f, 10.7f, 14.6f, 6.8f);
+                          seg(c, 8.4f, 13.3f, 14.6f, 17.2f);
+                          break;
+                      case DOWNLOAD:
+                          seg(c, 12, 4, 12, 15);
+                          seg(c, 7.5f, 11, 12, 15.5f, 16.5f, 11);
+                          seg(c, 5, 19.5f, 19, 19.5f);
+                          break;
+                      case CHECK:
+                          seg(c, 5, 12.5f, 10, 17.5f, 19, 7);
+                          break;
+                      case PLAYS:
+                          c.drawPath(path(true, 7, 4.5f, 19.5f, 12, 7, 19.5f), line);
+                          break;
+                      case MAIL:
+                          c.drawRoundRect(new RectF(3, 5.5f, 21, 18.5f), 3, 3, line);
+                          seg(c, 4, 7.5f, 12, 13, 20, 7.5f);
+                          break;
+                      case LOCK:
+                          c.drawRoundRect(new RectF(5, 10.5f, 19, 20), 3, 3, line);
+                          c.drawArc(new RectF(8, 4, 16, 14), 180, 180, false, line);
+                          c.drawCircle(12, 15.2f, 1.2f, fill);
+                          break;
+                      case EYE:
+                      case EYE_OFF: {
+                          Path eye = new Path();
+                          eye.moveTo(3, 12);
+                          eye.quadTo(12, 3.5f, 21, 12);
+                          eye.quadTo(12, 20.5f, 3, 12);
+                          c.drawPath(eye, line);
+                          c.drawCircle(12, 12, 2.8f, line);
+                          if (kind == EYE_OFF) seg(c, 4.5f, 19.5f, 19.5f, 4.5f);
+                          break;
+                      }
+                      case WAVE:
+                          seg(c, 4, 10, 4, 14);
+                          seg(c, 8, 7, 8, 17);
+                          seg(c, 12, 4, 12, 20);
+                          seg(c, 16, 8, 16, 16);
+                          seg(c, 20, 10.5f, 20, 13.5f);
+                          break;
                       case HELP: {
                           c.drawCircle(12, 12, 9.5f, line);
                           Path q = new Path();
@@ -1094,8 +1435,6 @@ jobs:
               @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
           }
           HOTA_EOF
-      - name: Dosyalar 4
-        run: |
           mkdir -p app/src/main/java/com/hota/music
           cat > app/src/main/java/com/hota/music/Knob.java <<'HOTA_EOF'
           package com.hota.music;
@@ -1197,6 +1536,8 @@ jobs:
               }
           }
           HOTA_EOF
+      - name: Dosyalar 6
+        run: |
           mkdir -p app/src/main/java/com/hota/music
           cat > app/src/main/java/com/hota/music/Library.java <<'HOTA_EOF'
           package com.hota.music;
@@ -1224,8 +1565,8 @@ jobs:
               }
 
               static String permission() {
-                  return Build.VERSION.SDK_INT >= 33 ? "android.permission.READ_MEDIA_AUDIO"
-                          : "android.permission.READ_EXTERNAL_STORAGE";
+                  // the app follows Android 11 rules, where this one permission covers music
+                  return "android.permission.READ_EXTERNAL_STORAGE";
               }
 
               static boolean allowed(Context c) {
@@ -1291,6 +1632,8 @@ jobs:
                           return decode(read(in, (int) own.length()), size);
                       } catch (Exception ignored) {}
                   }
+                  // streamed songs only have the picture saved above
+                  if (song.id < 0) return null;
                   MediaMetadataRetriever r = new MediaMetadataRetriever();
                   try {
                       r.setDataSource(c, song.uri);
@@ -1373,7 +1716,7 @@ jobs:
               }
           }
           HOTA_EOF
-      - name: Dosyalar 5
+      - name: Dosyalar 7
         run: |
           mkdir -p app/src/main/java/com/hota/music
           cat > app/src/main/java/com/hota/music/MainActivity.java <<'HOTA_EOF'
@@ -1423,7 +1766,7 @@ jobs:
               };
               private final Set<Long> noCover = Collections.synchronizedSet(new HashSet<Long>());
 
-              private PlayerService service;
+              PlayerService service;
               private int tab, view = ALL;
               private String openList, query = "", startAction;
               private boolean dragging;
@@ -1441,6 +1784,10 @@ jobs:
               private EditText search;
               private LinearLayout mini, full, chips;
               private OnlinePage online;
+              private LinearLayout tabBar;
+              private SwipeLayout content;
+              private ImageView more;
+              private boolean typing;
               private HorizontalScrollView chipScroll;
               private SeekBar seek;
               private VolumeView volume;
@@ -1478,8 +1825,7 @@ jobs:
               protected void onCreate(Bundle state) {
                   L.init(this);
                   light = Store.prefs(this).getBoolean("light", false);
-                  setTheme(light ? android.R.style.Theme_Material_Light_NoActionBar
-                          : android.R.style.Theme_Material_NoActionBar);
+                  setTheme(light ? R.style.HotaLight : R.style.HotaDark);
                   super.onCreate(state);
                   BG = light ? 0xFFF6F4FC : 0xFF100B1F;
                   CARD = light ? 0xFFFFFFFF : 0xFF1D1633;
@@ -1512,6 +1858,16 @@ jobs:
                   vp.setMargins(0, 0, dp(10), 0);
                   root.addView(volume, vp);
                   setContentView(root);
+                  root.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+                      android.graphics.Rect seen = new android.graphics.Rect();
+                      root.getWindowVisibleDisplayFrame(seen);
+                      boolean keys = root.getRootView().getHeight() - seen.bottom > dp(160);
+                      if (keys == typing) return;
+                      typing = keys;
+                      tabBar.setVisibility(keys ? View.GONE : View.VISIBLE);
+                      mini.setVisibility(keys || service == null || service.current() == null
+                              ? View.GONE : View.VISIBLE);
+                  });
                   selectTab(0);
 
                   startAction = getIntent().getAction();
@@ -1555,7 +1911,7 @@ jobs:
                   top.setGravity(Gravity.CENTER_VERTICAL);
                   top.setPadding(dp(20), dp(14), dp(8), dp(6));
                   header = text("", 27, TEXT);
-                  header.setTypeface(Typeface.DEFAULT_BOLD);
+                  header.setTypeface(medium());
                   single(header);
                   top.addView(header, new LinearLayout.LayoutParams(0, -2, 1));
                   addButton = icon(Ic.PLUS, TEXT, 11);
@@ -1578,6 +1934,10 @@ jobs:
                           "Поиск песни или исполнителя", "Search song or artist"));
                   search.setTextColor(TEXT);
                   search.setHintTextColor(GRAY);
+                  search.setTextSize(15);
+                  search.setTypeface(light());
+                  search.setBackground(round(CARD, 22));
+                  search.setPadding(dp(18), dp(11), dp(18), dp(11));
                   search.setVisibility(View.GONE);
                   search.addTextChangedListener(new TextWatcher() {
                       public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
@@ -1615,7 +1975,15 @@ jobs:
                   chipScroll.addView(chips);
                   main.addView(chipScroll);
 
-                  FrameLayout content = new FrameLayout(this);
+                  content = new SwipeLayout(this, new SwipeLayout.Listener() {
+                      public boolean allowed(float x, float y) {
+                          return tab != 2 || !online.onStrip(x, y);
+                      }
+                      public boolean has(int direction) {
+                          return tab + direction >= 0 && tab + direction <= 2;
+                      }
+                      public void go(int direction) { turn(tab + direction); }
+                  });
                   list = new ListView(this);
                   list.setDivider(null);
                   adapter = buildAdapter();
@@ -1664,6 +2032,7 @@ jobs:
                   main.addView(mini, mp);
 
                   LinearLayout bar = new LinearLayout(this);
+                  tabBar = bar;
                   bar.setBackgroundColor(CARD);
                   String[] labels = {L.t("Aýdymlar", "Şarkılar", "Песни", "Songs"),
                           L.t("Halanlar", "Favoriler", "Избранное", "Favorites"),
@@ -1677,7 +2046,7 @@ jobs:
                       TextView t = text(labels[i], 12, GRAY);
                       t.setGravity(Gravity.CENTER);
                       tabs[i].addView(t);
-                      tabs[i].setOnClickListener(v -> selectTab(n));
+                      tabs[i].setOnClickListener(v -> turn(n));
                       bar.addView(tabs[i], new LinearLayout.LayoutParams(0, -2, 1));
                   }
                   main.addView(bar);
@@ -1694,7 +2063,7 @@ jobs:
                   down.setOnClickListener(v -> closePlayer());
                   top.addView(down, new LinearLayout.LayoutParams(dp(44), dp(44)));
                   top.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
-                  ImageView more = icon(Ic.MORE, TEXT, 10);
+                  more = icon(Ic.MORE, TEXT, 10);
                   more.setOnClickListener(v -> {
                       if (service != null && service.current() != null) songMenu(service.current());
                   });
@@ -1716,7 +2085,7 @@ jobs:
                   info.setPadding(0, dp(10), 0, dp(4));
                   LinearLayout names = column();
                   title = text("", 21, TEXT);
-                  title.setTypeface(Typeface.DEFAULT_BOLD);
+                  title.setTypeface(medium());
                   artist = text("", 15, GRAY);
                   single(title);
                   single(artist);
@@ -1724,7 +2093,11 @@ jobs:
                   names.addView(artist);
                   info.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
                   heart = icon(Ic.HEART, ACCENT, 11);
-                  heart.setOnClickListener(v -> toggleFavorite());
+                  heart.setOnClickListener(v -> {
+                      Library.Song now = service == null ? null : service.current();
+                      if (now != null && now.id < 0) online.downloadStream(now.id);
+                      else toggleFavorite();
+                  });
                   info.addView(heart, new LinearLayout.LayoutParams(dp(46), dp(46)));
                   page.addView(info);
 
@@ -1737,6 +2110,11 @@ jobs:
                       public void onStartTrackingTouch(SeekBar s) { dragging = true; }
                       public void onStopTrackingTouch(SeekBar s) {
                           dragging = false;
+          HOTA_EOF
+      - name: Dosyalar 8
+        run: |
+          mkdir -p app/src/main/java/com/hota/music
+          cat >> app/src/main/java/com/hota/music/MainActivity.java <<'HOTA_EOF'
                           if (service != null) service.seek(s.getProgress());
                       }
                   });
@@ -1767,11 +2145,6 @@ jobs:
                   page.addView(row);
 
                   LinearLayout extra = new LinearLayout(this);
-          HOTA_EOF
-      - name: Dosyalar 6
-        run: |
-          mkdir -p app/src/main/java/com/hota/music
-          cat >> app/src/main/java/com/hota/music/MainActivity.java <<'HOTA_EOF'
                   extra.setBackground(round(light ? 0x12000000 : 0x14FFFFFF, 24));
                   extra.setPadding(dp(4), 0, dp(4), 0);
                   for (ImageView tool : new ImageView[]{
@@ -1974,6 +2347,29 @@ jobs:
                   else service.play(shown, pos);
               }
 
+              /** Slides the old page away and the chosen one in. */
+              private void turn(int n) {
+                  if (n == tab) {
+                      content.animate().translationX(0).setDuration(150).start();
+                      return;
+                  }
+                  int way = n > tab ? 1 : -1;
+                  float width = content.getWidth();
+                  content.animate().translationX(-way * width).alpha(.2f).setDuration(140)
+                          .withEndAction(() -> {
+                              selectTab(n);
+                              content.setTranslationX(way * width);
+                              content.animate().translationX(0).alpha(1).setDuration(230)
+                                      .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                                      .start();
+                          }).start();
+                  View picture = tabs[n].getChildAt(0);
+                  picture.setScaleX(.6f);
+                  picture.setScaleY(.6f);
+                  picture.animate().scaleX(1).scaleY(1).setDuration(320)
+                          .setInterpolator(new android.view.animation.OvershootInterpolator()).start();
+              }
+
               private void selectTab(int n) {
                   tab = n;
                   int[] icons = {Ic.NOTE, Ic.HEART, Ic.GLOBE};
@@ -2097,6 +2493,11 @@ jobs:
                   if (service == null || service.current() == null) return;
                   String id = String.valueOf(service.current().id);
                   if (!favorites.remove(id)) favorites.add(id);
+          HOTA_EOF
+      - name: Dosyalar 9
+        run: |
+          mkdir -p app/src/main/java/com/hota/music
+          cat >> app/src/main/java/com/hota/music/MainActivity.java <<'HOTA_EOF'
                   Store.saveFavorites(this, favorites);
                   filter();
                   refresh();
@@ -2105,13 +2506,14 @@ jobs:
               private void refresh() {
                   adapter.notifyDataSetChanged();
                   Library.Song song = service == null ? null : service.current();
+                  online.mark(song == null ? 0 : song.id);
                   if (song == null) {
                       shownSong = -1;
                       mini.setVisibility(View.GONE);
                       closePlayer();
                       return;
                   }
-                  mini.setVisibility(View.VISIBLE);
+                  mini.setVisibility(typing ? View.GONE : View.VISIBLE);
                   miniTitle.setText(song.title);
                   miniArtist.setText(song.artist);
                   title.setText(song.title);
@@ -2136,14 +2538,20 @@ jobs:
                   int kind = service.isPlaying() ? Ic.PAUSE : Ic.PLAY;
                   play.setImageDrawable(new Ic(kind, TEXT));
                   miniPlay.setImageDrawable(new Ic(kind, 0xFFFFFFFF));
-                  heart.setImageDrawable(new Ic(favorites.contains(String.valueOf(song.id))
-                          ? Ic.HEART_FULL : Ic.HEART, ACCENT));
+                  if (song.id < 0) {
+                      heart.setImageDrawable(new Ic(online.saved(song.id) ? Ic.CHECK : Ic.DOWNLOAD,
+                              ACCENT));
+                  } else {
+                      heart.setImageDrawable(new Ic(favorites.contains(String.valueOf(song.id))
+                              ? Ic.HEART_FULL : Ic.HEART, ACCENT));
+                  }
+                  more.setVisibility(song.id < 0 ? View.INVISIBLE : View.VISIBLE);
                   shuffle.setImageDrawable(new Ic(Ic.SHUFFLE, service.shuffle ? ACCENT : GRAY));
                   repeat.setImageDrawable(new Ic(service.repeatOne ? Ic.REPEAT_ONE : Ic.REPEAT,
                           service.repeatOne ? ACCENT : GRAY));
               }
 
-              private void openPlayer() {
+              void openPlayer() {
                   if (full.getVisibility() == View.VISIBLE) return;
                   showSearch(false);
                   full.setVisibility(View.VISIBLE);
@@ -2157,11 +2565,6 @@ jobs:
               }
 
               @Override
-          HOTA_EOF
-      - name: Dosyalar 7
-        run: |
-          mkdir -p app/src/main/java/com/hota/music
-          cat >> app/src/main/java/com/hota/music/MainActivity.java <<'HOTA_EOF'
               public void onBackPressed() {
                   if (sheet.isOpen()) {
                       sheet.close();
@@ -2197,7 +2600,7 @@ jobs:
                   box.setPadding(dp(20), 0, dp(20), dp(20));
                   if (heading != null) {
                       TextView t = text(heading, 20, TEXT);
-                      t.setTypeface(Typeface.DEFAULT_BOLD);
+                      t.setTypeface(medium());
                       t.setPadding(dp(4), 0, 0, dp(12));
                       box.addView(t);
                   }
@@ -2253,8 +2656,12 @@ jobs:
                   e.setText(value);
                   e.setHint(hint);
                   e.setTextColor(TEXT);
-                  e.setHintTextColor(GRAY);
-                  e.setBackgroundTintList(ColorStateList.valueOf(ACCENT));
+                  e.setHintTextColor((GRAY & 0x00FFFFFF) | 0xAA000000);
+                  e.setTextSize(15);
+                  e.setTypeface(light());
+                  e.setBackground(new android.graphics.drawable.InsetDrawable(
+                          round((GRAY & 0x00FFFFFF) | 0x1C000000, 16), 0, dp(4), 0, dp(4)));
+                  e.setPadding(dp(16), dp(16), dp(16), dp(16));
                   return e;
               }
 
@@ -2287,7 +2694,7 @@ jobs:
                   LinearLayout names = column();
                   names.setPadding(dp(14), 0, dp(8), 0);
                   TextView n = text(song.title, 17, TEXT);
-                  n.setTypeface(Typeface.DEFAULT_BOLD);
+                  n.setTypeface(medium());
                   TextView a = text(song.artist, 13, GRAY);
                   single(n);
                   single(a);
@@ -2315,7 +2722,7 @@ jobs:
                           }),
                           quick(Ic.PLUS, L.t("Sanawa goş", "Listeye ekle", "В плейлист", "Playlist"),
                                   () -> addToPlaylist(song)),
-                          quick(Ic.GLOBE, L.t("Paýlaş", "Paylaş", "Поделиться", "Share"), () -> {
+                          quick(Ic.SHARE, L.t("Paýlaş", "Paylaş", "Поделиться", "Share"), () -> {
                               sheet.close();
                               share(song);
                           })};
@@ -2333,8 +2740,8 @@ jobs:
                   }));
                   box.addView(line(Ic.GEAR, L.t("Üýtget (ady, surat)", "Düzenle (ad, kapak)", "Изменить",
                           "Edit (name, cover)"), TEXT, () -> edit(song)));
-                  box.addView(line(Ic.SEARCH, L.t("Maglumaty internetden tap",
-                          "Bilgiyi internetten bul", "Найти информацию", "Find info online"), TEXT, () -> {
+                  box.addView(line(Ic.WAVE, L.t("Sesinden tana", "Sesinden tanı", "Распознать по звуку",
+                          "Recognize by sound"), TEXT, () -> {
                       if (Account.isMember(this)) {
                           online.lookup(song);
                       } else {
@@ -2418,22 +2825,22 @@ jobs:
                   TextView t = text(L.t(
                           "Online bölüminde:\n\n• E-poçtaňyz bilen mugt agza boluň\n"
                                   + "• HoTa Music-e goşulan aýdymlary göçürip alyň\n"
-                                  + "• Aýdymlaryňyzyň ýetmeýän adyny, aýdymçysyny we suratyny dolduryň\n\n"
+                                  + "• Aýdymlary göçürmän diňläň\n• Telefondaky aýdymy sesinden tanaň\n\n"
                                   + "Internet gerek, käbir ýerlerde VPN gerek bolup biler.\n\n"
                                   + "Internetsiz hem telefonyňyzdaky aýdymlary diňläp bilersiňiz.",
                           "Bu bölümde:\n\n• E-posta adresinizle ücretsiz abone olun\n"
                                   + "• HoTa Music'e eklenen şarkıları indirin\n"
-                                  + "• Şarkılarınızdaki eksik ad, sanatçı ve kapağı tamamlayın\n\n"
+                                  + "• Şarkıları indirmeden dinleyin\n• Telefonunuzdaki şarkıyı sesinden tanıyın\n\n"
                                   + "İnternet gerekir, bazı bölgelerde VPN gerekebilir.\n\n"
                                   + "İnternetsiz de telefonunuzdaki şarkıları dinleyebilirsiniz.",
                           "В этом разделе:\n\n• Бесплатная подписка по e-mail\n"
                                   + "• Скачивание песен, добавленных в HoTa Music\n"
-                                  + "• Дополнение названия, исполнителя и обложки ваших песен\n\n"
+                                  + "• Прослушивание без скачивания\n• Распознавание ваших песен по звуку\n\n"
                                   + "Нужен интернет, в некоторых регионах может понадобиться VPN.\n\n"
                                   + "Песни на телефоне можно слушать и без интернета.",
                           "In this section:\n\n• Free subscription with your e-mail\n"
                                   + "• Download songs added to HoTa Music\n"
-                                  + "• Fill in missing titles, artists and covers\n\n"
+                                  + "• Listen without downloading\n• Recognize your songs by sound\n\n"
                                   + "Needs internet; some places may need a VPN.\n\n"
                                   + "Songs on your phone play without internet."), 16, TEXT);
                   t.setLineSpacing(0, 1.2f);
@@ -2472,6 +2879,11 @@ jobs:
                       sheet.close();
                       reload();
                   }));
+          HOTA_EOF
+      - name: Dosyalar 10
+        run: |
+          mkdir -p app/src/main/java/com/hota/music
+          cat >> app/src/main/java/com/hota/music/MainActivity.java <<'HOTA_EOF'
                   open(box);
               }
 
@@ -2536,11 +2948,6 @@ jobs:
                       }
                       reload();
                   } else if (code == 6 && data != null) {
-          HOTA_EOF
-      - name: Dosyalar 8
-        run: |
-          mkdir -p app/src/main/java/com/hota/music
-          cat >> app/src/main/java/com/hota/music/MainActivity.java <<'HOTA_EOF'
                       if (!online.savePhoto(data.getData())) toast("!");
                   } else if (code == 3) {
                       reload();
@@ -2696,7 +3103,7 @@ jobs:
                   LinearLayout head = new LinearLayout(this);
                   head.setGravity(Gravity.CENTER_VERTICAL);
                   TextView t = text(L.t("Ekwalaýzer", "Ekolayzer", "Эквалайзер", "Equalizer"), 22, TEXT);
-                  t.setTypeface(Typeface.DEFAULT_BOLD);
+                  t.setTypeface(medium());
                   head.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
                   head.addView(pill(L.t("Arassala", "Sıfırla", "Сброс", "Reset"), false, () -> {
                       SharedPreferences.Editor e = p.edit();
@@ -2840,6 +3247,11 @@ jobs:
                       AudioManager a = (AudioManager) getSystemService(AUDIO_SERVICE);
                       a.adjustStreamVolume(AudioManager.STREAM_MUSIC, key == KeyEvent.KEYCODE_VOLUME_UP
                               ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER, 0);
+          HOTA_EOF
+      - name: Dosyalar 11
+        run: |
+          mkdir -p app/src/main/java/com/hota/music
+          cat >> app/src/main/java/com/hota/music/MainActivity.java <<'HOTA_EOF'
                       showVolume();
                       return true;
                   }
@@ -2905,11 +3317,6 @@ jobs:
                   @Override
                   public boolean onTouchEvent(MotionEvent e) {
                       float top = dp(42), bottom = getHeight() - dp(40);
-          HOTA_EOF
-      - name: Dosyalar 9
-        run: |
-          mkdir -p app/src/main/java/com/hota/music
-          cat >> app/src/main/java/com/hota/music/MainActivity.java <<'HOTA_EOF'
                       float level = Math.max(0, Math.min(1, (bottom - e.getY()) / (bottom - top)));
                       audio.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round(level
                               * audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)), 0);
@@ -2924,10 +3331,6 @@ jobs:
                   if (Library.allowed(this)) reload();
                   ArrayList<String> need = new ArrayList<>();
                   if (!Library.allowed(this)) need.add(Library.permission());
-                  if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(
-                          "android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
-                      need.add("android.permission.POST_NOTIFICATIONS");
-                  }
                   if (!need.isEmpty()) requestPermissions(need.toArray(new String[0]), 1);
               }
 
@@ -2954,6 +3357,9 @@ jobs:
               int dp(int v) {
                   return (int) (v * getResources().getDisplayMetrics().density);
               }
+
+              Typeface medium() { return Typeface.create("sans-serif-medium", Typeface.NORMAL); }
+              Typeface light() { return Typeface.create("sans-serif-light", Typeface.NORMAL); }
 
               LinearLayout column() {
                   LinearLayout l = new LinearLayout(this);
@@ -3030,22 +3436,37 @@ jobs:
           import java.util.*;
           import org.json.*;
 
-          /** Songs published by the owner, and song information from the internet. */
+          /** Songs published by the owner, their covers and the shared counters. */
           final class Online {
               private static final String SONGS =
                       "https://api.github.com/repos/hotamusic19-dev/HoTaMusic/releases/tags/songs";
+              private static final String DATABASE =
+                      "https://hotamusic-44e19-default-rtdb.europe-west1.firebasedatabase.app/stats";
 
               static final class Track {
-                  String id, url, file, title, artist;
-                  long size;
-              }
+                  String id, url, file, title, artist, cover;
+                  long size, plays, downloads;
 
-              static final class Info {
-                  String title, artist, art;
+                  /** Streamed songs get negative numbers, so they never clash with the phone's. */
+                  long streamId() { return -Long.parseLong(id); }
+
+                  Library.Song song() {
+                      Library.Song s = new Library.Song();
+                      s.id = streamId();
+                      s.title = title;
+                      s.artist = artist;
+                      s.uri = Uri.parse(url);
+                      return s;
+                  }
               }
 
               interface Progress {
                   void at(int percent);
+              }
+
+              private static String base(String file) {
+                  int dot = file.lastIndexOf('.');
+                  return dot < 0 ? file : file.substring(0, dot);
               }
 
               /** The last list is kept, so it can be shown again when GitHub limits requests. */
@@ -3061,6 +3482,15 @@ jobs:
                   }
                   ArrayList<Track> out = new ArrayList<>();
                   JSONArray assets = new JSONObject(json).getJSONArray("assets");
+                  HashMap<String, String> pictures = new HashMap<>();
+                  for (int i = 0; i < assets.length(); i++) {
+                      JSONObject a = assets.getJSONObject(i);
+                      String file = a.getString("name");
+                      if (file.toLowerCase(Locale.US).matches(".*\\.(jpg|jpeg|png|webp)")) {
+                          pictures.put(base(file).toLowerCase(Locale.US),
+                                  a.getString("browser_download_url"));
+                      }
+                  }
                   for (int i = 0; i < assets.length(); i++) {
                       JSONObject a = assets.getJSONObject(i);
                       String file = a.getString("name");
@@ -3070,16 +3500,80 @@ jobs:
                       t.url = a.getString("browser_download_url");
                       t.file = file;
                       t.size = a.optLong("size");
+                      t.cover = pictures.get(base(file).toLowerCase(Locale.US));
                       // GitHub writes dots instead of spaces in file names
                       String label = a.isNull("label") ? "" : a.optString("label");
-                      String base = label.length() > 0 ? label : file.substring(0, file.lastIndexOf('.'))
-                              .replace('.', ' ').replace('_', ' ');
-                      int dash = base.indexOf(" - ");
-                      t.artist = dash > 0 ? base.substring(0, dash).trim() : "HoTa Music";
-                      t.title = dash > 0 ? base.substring(dash + 3).trim() : base.trim();
+                      String name = label.length() > 0 ? label
+                              : base(file).replace('.', ' ').replace('_', ' ');
+                      int dash = name.indexOf(" - ");
+                      t.artist = dash > 0 ? name.substring(0, dash).trim() : "HoTa Music";
+                      t.title = dash > 0 ? name.substring(dash + 3).trim() : name.trim();
                       out.add(t);
                   }
                   return out;
+              }
+
+              /** Fills in how often each song was played and downloaded. */
+              static void counts(Context c, List<Track> tracks) {
+                  try {
+                      String json = Account.http(DATABASE + ".json?auth=" + Account.token(c), null, null);
+                      if (json.equals("null")) return;
+                      JSONObject all = new JSONObject(json);
+                      for (Track t : tracks) {
+                          JSONObject o = all.optJSONObject("s" + t.id);
+                          if (o == null) continue;
+                          t.plays = o.optLong("plays");
+                          t.downloads = o.optLong("downloads");
+                      }
+                  } catch (Exception ignored) {
+                      // the list is still useful without numbers
+                  }
+              }
+
+              /** Adds one to "plays" or "downloads". */
+              static void count(Context c, String track, String what) {
+                  try {
+                      Account.send("PUT", DATABASE + "/s" + track + "/" + what + ".json?auth="
+                              + Account.token(c), "application/json", "{\".sv\":{\"increment\":1}}");
+                  } catch (Exception ignored) {}
+              }
+
+              static byte[] bytes(String address) throws IOException {
+                  HttpURLConnection h = (HttpURLConnection) new URL(address).openConnection();
+                  h.setConnectTimeout(20000);
+                  h.setReadTimeout(30000);
+                  h.setRequestProperty("User-Agent", "HoTaMusic");
+                  ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+                  try (InputStream in = h.getInputStream()) {
+                      byte[] buffer = new byte[16384];
+                      int n;
+                      while ((n = in.read(buffer)) > 0) {
+                          bytes.write(buffer, 0, n);
+                          if (bytes.size() > 8 * 1024 * 1024) throw new IOException("too big");
+                      }
+                  } finally {
+                      h.disconnect();
+                  }
+                  return bytes.toByteArray();
+              }
+
+              static void saveCover(Context c, long songId, byte[] picture) throws IOException {
+                  File file = Library.customCover(c, songId);
+                  File part = new File(file.getPath() + "." + Thread.currentThread().getId());
+                  try (OutputStream out = new FileOutputStream(part)) {
+                      out.write(picture);
+                  }
+                  if (!part.renameTo(file)) part.delete();
+              }
+
+              /** Address of a cover picture from the iTunes catalogue, or null. */
+              static String artwork(String words) throws Exception {
+                  String json = Account.http("https://itunes.apple.com/search?media=music&limit=1&term="
+                          + URLEncoder.encode(words, "UTF-8"), null, null);
+                  JSONArray results = new JSONObject(json).getJSONArray("results");
+                  if (results.length() == 0) return null;
+                  String art = results.getJSONObject(0).optString("artworkUrl100");
+                  return art.isEmpty() ? null : art.replace("100x100", "600x600");
               }
 
               private static void copy(Track t, OutputStream out, Progress progress) throws IOException {
@@ -3149,44 +3643,23 @@ jobs:
                       id = ContentUris.parseId(found[0]);
                   }
                   Store.prefs(c).edit().putString("title_" + id, t.title)
-                          .putString("artist_" + id, t.artist).putLong("track_" + t.id, id).apply();
+                          .putString("artist_" + id, t.artist).putLong("track_" + t.id, id)
+                          .putString("shared_" + id, t.id).apply();
+                  File picture = Library.customCover(c, t.streamId());
+                  if (picture.exists()) {
+                      try (InputStream in = new FileInputStream(picture);
+                           OutputStream out = new FileOutputStream(Library.customCover(c, id))) {
+                          byte[] buffer = new byte[16384];
+                          int n;
+                          while ((n = in.read(buffer)) > 0) out.write(buffer, 0, n);
+                      } catch (IOException ignored) {}
+                  }
+                  count(c, t.id, "downloads");
                   return id;
-              }
-
-              /** Possible names, artists and covers for a search text. */
-              static ArrayList<Info> search(String words) throws Exception {
-                  String json = Account.http("https://itunes.apple.com/search?media=music&limit=8&term="
-                          + URLEncoder.encode(words, "UTF-8"), null, null);
-                  JSONArray results = new JSONObject(json).getJSONArray("results");
-                  ArrayList<Info> out = new ArrayList<>();
-                  for (int i = 0; i < results.length(); i++) {
-                      JSONObject o = results.getJSONObject(i);
-                      Info info = new Info();
-                      info.title = o.optString("trackName");
-                      info.artist = o.optString("artistName");
-                      info.art = o.optString("artworkUrl100").replace("100x100", "600x600");
-                      if (info.title.length() > 0) out.add(info);
-                  }
-                  return out;
-              }
-
-              static void saveCover(Context c, long songId, String address) throws Exception {
-                  HttpURLConnection h = (HttpURLConnection) new URL(address).openConnection();
-                  h.setConnectTimeout(20000);
-                  h.setReadTimeout(30000);
-                  ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-                  try (InputStream in = h.getInputStream()) {
-                      byte[] buffer = new byte[16384];
-                      int n;
-                      while ((n = in.read(buffer)) > 0) bytes.write(buffer, 0, n);
-                  }
-                  try (OutputStream out = new FileOutputStream(Library.customCover(c, songId))) {
-                      bytes.writeTo(out);
-                  }
               }
           }
           HOTA_EOF
-      - name: Dosyalar 10
+      - name: Dosyalar 12
         run: |
           mkdir -p app/src/main/java/com/hota/music
           cat > app/src/main/java/com/hota/music/OnlinePage.java <<'HOTA_EOF'
@@ -3195,25 +3668,46 @@ jobs:
           import android.content.Intent;
           import android.graphics.Bitmap;
           import android.graphics.BitmapFactory;
-          import android.graphics.Typeface;
+          import android.graphics.Rect;
           import android.graphics.drawable.GradientDrawable;
           import android.text.InputType;
+          import android.text.SpannableString;
+          import android.text.Spanned;
+          import android.text.style.ForegroundColorSpan;
           import android.util.Patterns;
           import android.view.Gravity;
+          import android.view.MotionEvent;
           import android.view.View;
           import android.view.inputmethod.InputMethodManager;
           import android.widget.*;
           import java.io.File;
           import java.util.*;
 
-          /** The Online tab: sign in, profile, songs to download, song information. */
+          /** The Online tab: sign in, profile, shared songs, recognizing songs by sound. */
           final class OnlinePage extends ScrollView {
               private final MainActivity a;
               private final LinearLayout box;
               private ArrayList<Online.Track> tracks;
-              private String problem = "";
-              private boolean registering, busy, loading, checked;
+              private String problem = "", draftMail = "", draftPass = "";
+              private boolean registering, busy, loading, checked, listening;
               private int downloading;
+              private HorizontalScrollView strip;
+              private long pausedUntil, playing;
+              private int direction = 1;
+              private final ArrayList<TextView> titles = new ArrayList<>();
+              private final ArrayList<Online.Track> titleTracks = new ArrayList<>();
+
+              /** Moves the popular songs along slowly. */
+              private final Runnable roll = new Runnable() {
+                  public void run() {
+                      boolean seen = strip != null && isShown() && getWindowVisibility() == VISIBLE;
+                      if (seen && android.os.SystemClock.uptimeMillis() > pausedUntil) {
+                          if (!strip.canScrollHorizontally(direction)) direction = -direction;
+                          strip.scrollBy(direction, 0);
+                      }
+                      a.handler.postDelayed(this, seen ? 30 : 600);
+                  }
+              };
 
               OnlinePage(MainActivity activity) {
                   super(activity);
@@ -3221,6 +3715,7 @@ jobs:
                   box = a.column();
                   box.setPadding(a.dp(20), a.dp(4), a.dp(20), a.dp(24));
                   addView(box);
+                  a.handler.post(roll);
               }
 
               private interface Job {
@@ -3254,11 +3749,8 @@ jobs:
 
               /** Called when the tab is opened. */
               void show() {
-                  if (!loading && downloading == 0) {
-                      tracks = null;          // look for newly published songs
-                      problem = "";
-                  }
                   draw();
+                  if (Account.isMember(a)) load();
                   if (!checked && Account.hasSession(a)) {
                       checked = true;
                       a.net.execute(() -> {
@@ -3280,36 +3772,137 @@ jobs:
               private TextView note(String s, int size, int color) {
                   TextView t = a.text(s, size, color);
                   t.setGravity(Gravity.CENTER);
-                  t.setPadding(0, a.dp(8), 0, a.dp(8));
+                  t.setPadding(0, a.dp(6), 0, a.dp(6));
                   return t;
               }
 
               private void draw() {
+                  strip = null;
+                  titles.clear();
+                  titleTracks.clear();
                   box.removeAllViews();
                   if (!Account.hasSession(a)) signIn();
                   else if (!Account.isMember(a)) verify();
                   else member();
               }
 
+              private static LinearLayout.LayoutParams size(int w, int h, int top) {
+                  LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(w, h);
+                  p.topMargin = top;
+                  return p;
+              }
+
+              private GradientDrawable ring(boolean focused) {
+                  GradientDrawable g = a.round((a.GRAY & 0x00FFFFFF) | 0x14000000, 16);
+                  g.setStroke(Math.max(1, a.dp(1)),
+                          focused ? a.ACCENT : (a.GRAY & 0x00FFFFFF) | 0x33000000);
+                  return g;
+              }
+
+              /** A rounded input with a small picture in front of it. */
+              private EditText input(int icon, String hint, String value) {
+                  LinearLayout row = new LinearLayout(a);
+                  row.setGravity(Gravity.CENTER_VERTICAL);
+                  row.setPadding(a.dp(14), 0, a.dp(6), 0);
+                  row.setBackground(ring(false));
+                  row.addView(a.icon(icon, a.GRAY, 0), new LinearLayout.LayoutParams(a.dp(18), a.dp(18)));
+                  EditText e = a.field(value, hint);
+                  e.setBackground(null);
+                  e.setSingleLine(true);
+                  e.setPadding(a.dp(12), 0, a.dp(8), 0);
+                  e.setOnFocusChangeListener((v, focused) -> row.setBackground(ring(focused)));
+                  row.addView(e, new LinearLayout.LayoutParams(0, -1, 1));
+                  box.addView(row, size(-1, a.dp(50), a.dp(10)));
+                  return e;
+              }
+
+              private TextView pill(String label, Runnable click) {
+                  TextView b = a.text(label, 14, 0xFFFFFFFF);
+                  b.setTypeface(a.medium());
+                  b.setGravity(Gravity.CENTER);
+                  b.setBackground(a.round(a.ACCENT, 23));
+                  b.setOnClickListener(v -> click.run());
+                  box.addView(b, size(-1, a.dp(46), a.dp(18)));
+                  return b;
+              }
+
+              private TextView link(String quiet, String strong, Runnable click) {
+                  SpannableString s = new SpannableString(quiet + strong);
+                  s.setSpan(new ForegroundColorSpan(a.ACCENT), quiet.length(), s.length(),
+                          Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                  TextView t = note("", 13, a.GRAY);
+                  t.setText(s);
+                  t.setPadding(0, a.dp(14), 0, a.dp(10));
+                  t.setOnClickListener(v -> click.run());
+                  return t;
+              }
+
+              private void heading(String big, String small) {
+                  ImageView logo = new ImageView(a);
+                  logo.setImageResource(R.drawable.icon);
+                  box.addView(logo, size(-1, a.dp(58), a.dp(22)));
+                  TextView t = note(big, 21, a.TEXT);
+                  t.setTypeface(a.medium());
+                  t.setPadding(0, a.dp(14), 0, a.dp(2));
+                  box.addView(t);
+                  TextView s = note(small, 13, a.GRAY);
+                  s.setTypeface(a.light());
+                  s.setPadding(0, 0, 0, a.dp(10));
+                  box.addView(s);
+              }
+
               private void signIn() {
-                  box.addView(a.icon(Ic.GLOBE, a.ACCENT, 0), new LinearLayout.LayoutParams(-1, a.dp(64)));
-                  box.addView(note(registering
-                          ? L.t("Täze hasap", "Yeni hesap", "Новый аккаунт", "New account")
-                          : L.t("Agza bolup giriň", "Abone girişi", "Вход для подписчиков", "Sign in"),
-                          22, a.TEXT));
-                  EditText mail = a.field("", "e-mail@gmail.com");
+                  heading(registering ? L.t("Täze hasap", "Hesap oluştur", "Новый аккаунт", "Create account")
+                                  : L.t("Hoş geldiňiz", "Hoş geldin", "С возвращением", "Welcome back"),
+                          registering ? L.t("Mugt agza boluň", "Ücretsiz abone ol", "Бесплатная подписка",
+                                  "Free membership")
+                                  : L.t("HoTa aýdymlary üçin giriň", "HoTa şarkıları için giriş yap",
+                                  "Войдите, чтобы слушать HoTa", "Sign in for HoTa songs"));
+                  EditText mail = input(Ic.MAIL, L.t("E-poçta", "E-posta", "E-mail", "E-mail"), draftMail);
                   mail.setInputType(InputType.TYPE_CLASS_TEXT
                           | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
-                  EditText pass = a.field("", L.t("Parol (6+ belgi)", "Şifre (en az 6)",
-                          "Пароль (6+)", "Password (6+)"));
-                  pass.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-                  box.addView(mail);
-                  box.addView(pass);
-                  box.addView(a.button(registering
-                          ? L.t("Hasap aç", "Kayıt ol", "Зарегистрироваться", "Register")
-                          : L.t("Gir", "Giriş yap", "Войти", "Sign in"), true, () -> {
+                  EditText pass = input(Ic.LOCK, L.t("Parol", "Şifre", "Пароль", "Password"), draftPass);
+                  int hidden = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD;
+                  pass.setInputType(hidden);
+                  // password fields switch to a typewriter font on their own
+                  pass.setTypeface(a.light());
+                  final boolean[] seen = {false};
+                  ImageView eye = a.icon(Ic.EYE_OFF, a.GRAY, 10);
+                  eye.setOnClickListener(v -> {
+                      seen[0] = !seen[0];
+                      pass.setInputType(seen[0] ? InputType.TYPE_CLASS_TEXT
+                              | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD : hidden);
+                      pass.setTypeface(a.light());
+                      pass.setSelection(pass.length());
+                      eye.setImageDrawable(new Ic(seen[0] ? Ic.EYE : Ic.EYE_OFF,
+                              seen[0] ? a.ACCENT : a.GRAY));
+                  });
+                  ((LinearLayout) pass.getParent()).addView(eye,
+                          new LinearLayout.LayoutParams(a.dp(40), a.dp(40)));
+                  if (!registering) {
+                      TextView forgot = a.text(L.t("Paroly unutdym", "Şifremi unuttum", "Забыли пароль?",
+                              "Forgot password"), 13, a.GRAY);
+                      forgot.setGravity(Gravity.END);
+                      forgot.setPadding(0, a.dp(10), a.dp(4), 0);
+                      forgot.setOnClickListener(v -> {
+                          String e = mail.getText().toString().trim();
+                          if (!Patterns.EMAIL_ADDRESS.matcher(e).matches()) {
+                              a.toast(L.t("Ilki e-poçtaňyzy ýazyň", "Önce e-postanızı yazın",
+                                      "Сначала введите e-mail", "Type your e-mail first"));
+                              return;
+                          }
+                          work(() -> Account.resetPassword(e), () -> a.toast(L.t("Hat iberildi",
+                                  "E-posta gönderildi (Spam'a da bakın)", "Письмо отправлено",
+                                  "E-mail sent")));
+                      });
+                      box.addView(forgot);
+                  }
+                  pill(registering ? L.t("Hasap aç", "Kayıt ol", "Зарегистрироваться", "Register")
+                          : L.t("Gir", "Giriş yap", "Войти", "Sign in"), () -> {
                       String e = mail.getText().toString().trim();
                       String p = pass.getText().toString();
+                      draftMail = e;
+                      draftPass = p;
                       if (!Patterns.EMAIL_ADDRESS.matcher(e).matches()) {
                           a.toast(L.t("E-poçta nädogry", "E-posta adresi geçersiz", "Неверный e-mail",
                                   "Invalid e-mail"));
@@ -3326,52 +3919,45 @@ jobs:
                       work(() -> {
                           if (create) Account.register(a, e, p);
                           else Account.login(a, e, p);
-                      }, null);
-                  }));
-                  box.addView(a.button(registering
-                          ? L.t("Hasabym bar", "Hesabım var", "У меня есть аккаунт", "I have an account")
-                          : L.t("Täze hasap aç", "Yeni hesap oluştur", "Создать аккаунт",
-                                  "Create account"), false, () -> {
-                      registering = !registering;
-                      draw();
-                  }));
-                  TextView forgot = note(L.t("Paroly unutdym", "Şifremi unuttum", "Забыли пароль?",
-                          "Forgot password"), 14, a.ACCENT);
-                  forgot.setOnClickListener(v -> {
-                      String e = mail.getText().toString().trim();
-                      if (!Patterns.EMAIL_ADDRESS.matcher(e).matches()) {
-                          a.toast(L.t("Ilki e-poçtaňyzy ýazyň", "Önce e-postanızı yazın",
-                                  "Сначала введите e-mail", "Type your e-mail first"));
-                          return;
-                      }
-                      work(() -> Account.resetPassword(e), () -> a.toast(L.t("Hat iberildi",
-                              "E-posta gönderildi (Spam'a da bakın)", "Письмо отправлено",
-                              "E-mail sent")));
+                      }, () -> {
+                          draftPass = "";
+                          if (Account.isMember(a)) load();
+                      });
                   });
-                  box.addView(forgot);
+                  box.addView(link(registering
+                                  ? L.t("Hasabyňyz barmy?  ", "Zaten hesabın var mı?  ", "Уже есть аккаунт?  ",
+                                  "Have an account?  ")
+                                  : L.t("Hasabyňyz ýokmy?  ", "Hesabın yok mu?  ", "Нет аккаунта?  ",
+                                  "New here?  "),
+                          registering ? L.t("Giriň", "Giriş yap", "Войти", "Sign in")
+                                  : L.t("Hasap açyň", "Hesap oluştur", "Создать", "Create one"), () -> {
+                              draftMail = mail.getText().toString();
+                              draftPass = pass.getText().toString();
+                              registering = !registering;
+                              draw();
+                          }));
               }
 
               private void verify() {
-                  box.addView(note(L.t("E-poçtaňyzy tassyklaň", "E-postanızı doğrulayın",
-                          "Подтвердите e-mail", "Confirm your e-mail"), 22, a.TEXT));
-                  box.addView(note(Account.email(a) + "\n\n" + L.t(
+                  heading(L.t("E-poçtaňyzy tassyklaň", "E-postanı doğrula", "Подтвердите e-mail",
+                          "Confirm your e-mail"), Account.email(a));
+                  box.addView(note(L.t(
                           "Hatdaky baglanyşyga basyň (Spam bukjasyny hem barlaň), soňra aşakdaky düwmä.",
-                          "Gelen e-postadaki bağlantıya dokunun (Spam klasörüne de bakın), "
-                                  + "sonra aşağıdaki düğmeye basın.",
+                          "Gelen e-postadaki bağlantıya dokun (Spam klasörüne de bak), "
+                                  + "sonra aşağıdaki düğmeye bas.",
                           "Откройте ссылку в письме (проверьте спам), затем нажмите кнопку.",
-                          "Open the link in the e-mail (check spam), then press the button."), 15, a.GRAY));
-                  box.addView(a.button(L.t("Tassykladym", "Doğruladım", "Я подтвердил", "I confirmed"),
-                          true, () -> work(() -> {
-                              if (!Account.check(a)) {
-                                  throw new Exception(L.t("Entek tassyklanmady", "Henüz doğrulanmamış",
-                                          "Ещё не подтверждено", "Not confirmed yet"));
-                              }
-                          }, null)));
-                  box.addView(a.button(L.t("Haty täzeden iber", "Tekrar gönder", "Отправить снова",
-                          "Send again"), false, () -> work(() -> Account.resend(a), () -> a.toast(
+                          "Open the link in the e-mail (check spam), then press the button."), 13, a.GRAY));
+                  pill(L.t("Tassykladym", "Doğruladım", "Я подтвердил", "I confirmed"), () -> work(() -> {
+                      if (!Account.check(a)) {
+                          throw new Exception(L.t("Entek tassyklanmady", "Henüz doğrulanmamış",
+                                  "Ещё не подтверждено", "Not confirmed yet"));
+                      }
+                  }, this::load));
+                  box.addView(link("", L.t("Haty täzeden iber", "Tekrar gönder", "Отправить снова",
+                          "Send again"), () -> work(() -> Account.resend(a), () -> a.toast(
                           L.t("Hat iberildi", "E-posta gönderildi", "Отправлено", "Sent")))));
-                  box.addView(a.button(L.t("Başga hasap", "Başka hesap", "Другой аккаунт",
-                          "Other account"), false, this::logout));
+                  box.addView(link("", L.t("Başga hasap", "Başka hesap", "Другой аккаунт",
+                          "Other account"), this::logout));
               }
 
               private void logout() {
@@ -3380,6 +3966,8 @@ jobs:
                   checked = false;
                   draw();
               }
+
+              // ---------------------------------------------------------------- profile
 
               private File photo() {
                   return new File(a.getFilesDir(), "avatar_" + Account.uid(a));
@@ -3408,9 +3996,8 @@ jobs:
                   v.setImageDrawable(new Avatar(Math.max(1, kind) - 1));
               }
 
-              private void profileEditor() {
-                  LinearLayout sheet = a.sheetBox(L.t("Profili üýtget", "Profili düzenle",
-                          "Изменить профиль", "Edit profile"));
+              private void profile() {
+                  LinearLayout sheet = a.sheetBox(L.t("Profil", "Profil", "Профиль", "Profile"));
                   LinearLayout row = new LinearLayout(a);
                   row.setGravity(Gravity.CENTER);
                   for (int i = 0; i < Avatar.COUNT; i++) {
@@ -3423,17 +4010,10 @@ jobs:
                           a.sheet.close();
                           draw();
                       });
-                      row.addView(v, new LinearLayout.LayoutParams(0, a.dp(64), 1));
+                      row.addView(v, new LinearLayout.LayoutParams(0, a.dp(60), 1));
                   }
                   sheet.addView(row);
-                  sheet.addView(a.button(L.t("Galereýadan surat", "Galeriden fotoğraf",
-                          "Фото из галереи", "Photo from gallery"), false, () -> {
-                      a.sheet.close();
-                      a.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                              .addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), 6);
-                  }));
-                  EditText name = a.field(Account.name(a), L.t("Adyňyz", "Adınız", "Ваше имя",
-                          "Your name"));
+                  EditText name = a.field(Account.name(a), L.t("Adyňyz", "Adın", "Ваше имя", "Your name"));
                   name.setSingleLine(true);
                   sheet.addView(name);
                   sheet.addView(a.button(a.saveWord(), true, () -> {
@@ -3441,123 +4021,248 @@ jobs:
                       a.sheet.close();
                       if (!n.isEmpty()) work(() -> Account.rename(a, n), null);
                   }));
+                  sheet.addView(a.line(Ic.PLUS, L.t("Galereýadan surat", "Galeriden fotoğraf",
+                          "Фото из галереи", "Photo from gallery"), a.TEXT, () -> {
+                      a.sheet.close();
+                      a.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                              .addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), 6);
+                  }));
+                  sheet.addView(a.line(Ic.LOCK, L.t("Paroly çalyş", "Şifre değiştir", "Сменить пароль",
+                          "Change password"), a.TEXT, () -> {
+                      a.sheet.close();
+                      work(() -> Account.resetPassword(Account.email(a)), () -> a.toast(L.t(
+                              "Hat iberildi", "Şifre e-postası gönderildi", "Письмо отправлено",
+                              "E-mail sent")));
+                  }));
+                  sheet.addView(a.line(Ic.CLOSE, L.t("Hasapdan çyk", "Çıkış yap", "Выйти", "Sign out"),
+                          0xFFFF5252, () -> {
+                              a.sheet.close();
+                              logout();
+                          }));
                   a.open(sheet);
               }
+
+              // ---------------------------------------------------------------- songs
 
               private void member() {
                   LinearLayout head = new LinearLayout(a);
                   head.setGravity(Gravity.CENTER_VERTICAL);
-                  head.setPadding(a.dp(14), a.dp(14), a.dp(14), a.dp(14));
-                  head.setBackground(a.round(a.CARD, 22));
+          HOTA_EOF
+      - name: Dosyalar 13
+        run: |
+          mkdir -p app/src/main/java/com/hota/music
+          cat >> app/src/main/java/com/hota/music/OnlinePage.java <<'HOTA_EOF'
+                  head.setPadding(a.dp(10), a.dp(8), a.dp(10), a.dp(8));
+                  head.setBackground(a.round(a.CARD, 30));
                   ImageView face = new ImageView(a);
                   paintAvatar(face);
-                  head.addView(face, new LinearLayout.LayoutParams(a.dp(64), a.dp(64)));
+                  head.addView(face, new LinearLayout.LayoutParams(a.dp(40), a.dp(40)));
                   LinearLayout who = a.column();
-                  who.setPadding(a.dp(14), 0, 0, 0);
+                  who.setPadding(a.dp(12), 0, a.dp(8), 0);
                   TextView name = a.text(Account.name(a).isEmpty() ? L.t("Agza", "Abone", "Подписчик",
-                          "Member") : Account.name(a), 19, a.TEXT);
-                  name.setTypeface(Typeface.DEFAULT_BOLD);
+                          "Member") : Account.name(a), 15, a.TEXT);
+                  name.setTypeface(a.medium());
                   a.single(name);
-                  TextView mail = a.text(Account.email(a), 13, a.GRAY);
+                  TextView mail = a.text(Account.email(a), 11, a.GRAY);
                   a.single(mail);
                   who.addView(name);
                   who.addView(mail);
                   head.addView(who, new LinearLayout.LayoutParams(0, -2, 1));
-                  head.setOnClickListener(v -> profileEditor());
+                  head.addView(a.icon(Ic.GEAR, a.GRAY, 9),
+                          new LinearLayout.LayoutParams(a.dp(38), a.dp(38)));
+                  head.setOnClickListener(v -> profile());
                   box.addView(head);
 
-                  box.addView(a.line(Ic.GEAR, L.t("Profili üýtget", "Profili düzenle",
-                          "Изменить профиль", "Edit profile"), a.TEXT, this::profileEditor));
-                  box.addView(a.line(Ic.SEARCH, L.t("Aýdym maglumatyny dolduryň",
-                          "Şarkı bilgilerini tamamla", "Дополнить информацию",
-                          "Complete song info"), a.TEXT, this::incomplete));
-                  box.addView(a.line(Ic.LYRICS, L.t("Paroly çalyş", "Şifre değiştir", "Сменить пароль",
-                          "Change password"), a.TEXT, () -> work(
-                          () -> Account.resetPassword(Account.email(a)), () -> a.toast(L.t(
-                                  "Hat iberildi", "Şifre e-postası gönderildi", "Письмо отправлено",
-                                  "E-mail sent")))));
-                  box.addView(a.line(Ic.CLOSE, L.t("Hasapdan çyk", "Çıkış yap", "Выйти", "Sign out"),
-                          0xFFFF5252, this::logout));
+                  LinearLayout listen = a.line(Ic.WAVE, L.t("Aýdymy sesinden tanaň", "Şarkıyı sesinden tanı",
+                          "Распознать песню по звуку", "Recognize a song by sound"), a.TEXT,
+                          this::choose);
+                  box.addView(listen);
 
-                  TextView heading = a.text(L.t("HoTa aýdymlary", "HoTa şarkıları", "Песни HoTa",
-                          "HoTa songs"), 20, a.TEXT);
-                  heading.setTypeface(Typeface.DEFAULT_BOLD);
-                  heading.setPadding(0, a.dp(18), 0, a.dp(8));
-                  box.addView(heading);
                   if (tracks == null) {
                       if (!problem.isEmpty()) {
-                          box.addView(note(problem, 14, a.GRAY));
-                          box.addView(a.button(L.t("Täzeden", "Tekrar dene", "Повторить", "Retry"),
-                                  false, () -> {
-                                      problem = "";
-                                      draw();
-                                  }));
+                          box.addView(note(problem, 13, a.GRAY));
+                          box.addView(link("", L.t("Täzeden", "Tekrar dene", "Повторить", "Retry"),
+                                  this::load));
                       } else {
                           box.addView(note("…", 18, a.GRAY));
                           load();
                       }
-                  } else if (tracks.isEmpty()) {
-                      box.addView(note(L.t("Entek aýdym ýok", "Henüz şarkı eklenmedi", "Песен пока нет",
-                              "No songs yet"), 14, a.GRAY));
-                  } else {
-                      for (Online.Track t : tracks) box.addView(row(t));
+                      return;
                   }
+                  if (tracks.isEmpty()) {
+                      box.addView(note(L.t("Entek aýdym ýok", "Henüz şarkı eklenmedi", "Песен пока нет",
+                              "No songs yet"), 13, a.GRAY));
+                      return;
+                  }
+                  popular();
+                  section(L.t("Ähli aýdymlar", "Tüm şarkılar", "Все песни", "All songs"));
+                  int width = (getResources().getDisplayMetrics().widthPixels - a.dp(52)) / 2;
+                  LinearLayout row = null;
+                  for (int i = 0; i < tracks.size(); i++) {
+                      if (i % 2 == 0) {
+                          row = new LinearLayout(a);
+                          box.addView(row, size(-1, -2, i == 0 ? 0 : a.dp(16)));
+                      }
+                      LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(width, -2);
+                      if (i % 2 == 1) p.leftMargin = a.dp(12);
+                      row.addView(card(tracks.get(i), width, tracks), p);
+                  }
+                  mark(playing);
               }
 
-              private void load() {
-                  if (loading) return;
-                  loading = true;
+              private void section(String s) {
+                  TextView t = a.text(s, 17, a.TEXT);
+                  t.setTypeface(a.medium());
+                  t.setPadding(0, a.dp(10), 0, a.dp(10));
+                  box.addView(t);
+              }
+
+              private void popular() {
+                  section(L.t("Iň meşhur", "En popüler", "Популярное", "Popular"));
+                  ArrayList<Online.Track> top = new ArrayList<>(tracks);
+                  Collections.sort(top, (x, y) -> Long.compare(y.plays + y.downloads,
+                          x.plays + x.downloads));
+                  while (top.size() > 10) top.remove(top.size() - 1);
+                  strip = new HorizontalScrollView(a);
+                  strip.setHorizontalScrollBarEnabled(false);
+                  strip.setOverScrollMode(OVER_SCROLL_NEVER);
+                  strip.setOnTouchListener((v, e) -> {
+                      pausedUntil = android.os.SystemClock.uptimeMillis() + 4000;
+                      return false;
+                  });
+                  LinearLayout row = new LinearLayout(a);
+                  for (int i = 0; i < top.size(); i++) {
+                      LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(a.dp(176), -2);
+                      p.rightMargin = a.dp(14);
+                      row.addView(card(top.get(i), a.dp(176), top), p);
+                  }
+                  strip.addView(row);
+                  box.addView(strip, size(-1, -2, 0));
+              }
+
+              /** Id of the copy on this phone, or -1. */
+              private long here(Online.Track t) {
+                  long saved = Store.prefs(a).getLong("track_" + t.id, -1);
+                  return saved >= 0 && a.find(saved) != null ? saved : -1;
+              }
+
+              private void art(ImageView v, Online.Track t, int width) {
+                  int[] tones = {0xFF5B37C9, 0xFF0F766E, 0xFFB03060, 0xFF2456B8, 0xFFB45309};
+                  int tone = tones[Math.abs(t.title.hashCode() % tones.length)];
+                  GradientDrawable back = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                          new int[]{tone, 0xFF1B1232});
+                  back.setCornerRadius(a.dp(18));
+                  v.setBackground(back);
+                  v.setClipToOutline(true);
+                  v.setImageDrawable(new Wave());
+                  android.content.Context c = a.getApplicationContext();
                   a.net.execute(() -> {
-                      ArrayList<Online.Track> found = null;
-                      String failed = "";
+                      File file = Library.customCover(c, t.streamId());
                       try {
-                          found = Online.list(a);
-                      } catch (Exception e) {
-                          failed = Account.explain(e);
-                      }
-                      final ArrayList<Online.Track> result = found;
-                      final String error = failed;
+                          if (!file.exists() && t.cover != null) {
+                              Online.saveCover(c, t.streamId(), Online.bytes(t.cover));
+                          }
+                      } catch (Exception ignored) {}
+                      if (!file.exists()) return;
+                      Bitmap b = Library.cover(c, t.song(), width);
+                      if (b == null) return;
                       a.handler.post(() -> {
-                          loading = false;
-                          tracks = result;
-                          problem = error;
-                          if (!a.isDestroyed()) draw();
+                          v.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                          v.setImageBitmap(b);
                       });
                   });
               }
 
-              private View row(Online.Track t) {
-                  long saved = Store.prefs(a).getLong("track_" + t.id, -1);
-                  boolean here = saved >= 0 && a.find(saved) != null;
-                  LinearLayout row = new LinearLayout(a);
-                  row.setGravity(Gravity.CENTER_VERTICAL);
-                  row.setPadding(0, a.dp(8), 0, a.dp(8));
-                  ImageView cover = new ImageView(a);
-                  cover.setImageDrawable(new Wave());
-                  cover.setBackground(a.round(a.CARD, 12));
-                  cover.setClipToOutline(true);
-                  row.addView(cover, new LinearLayout.LayoutParams(a.dp(50), a.dp(50)));
-                  LinearLayout names = a.column();
-                  names.setPadding(a.dp(14), 0, a.dp(8), 0);
-                  TextView title = a.text(t.title, 15, a.TEXT);
-                  TextView artist = a.text(t.artist + String.format(Locale.US, "  •  %.1f MB",
-                          t.size / 1048576.0), 12, a.GRAY);
-                  a.single(title);
-                  a.single(artist);
-                  names.addView(title);
-                  names.addView(artist);
-                  row.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
-                  TextView action = a.text(here ? "▶" : "↓", 22, a.ACCENT);
-                  action.setGravity(Gravity.CENTER);
-                  row.addView(action, new LinearLayout.LayoutParams(a.dp(52), a.dp(44)));
-                  row.setOnClickListener(v -> {
-                      if (here) a.playSong(saved);
-                      else download(t, action);
-                  });
-                  return row;
+              private void number(LinearLayout row, int icon, long value) {
+                  row.addView(a.icon(icon, a.GRAY, 0), new LinearLayout.LayoutParams(a.dp(12), a.dp(12)));
+                  TextView t = a.text(value < 1000 ? String.valueOf(value)
+                          : String.format(Locale.US, "%.1fk", value / 1000.0), 11, a.GRAY);
+                  t.setPadding(a.dp(4), 0, a.dp(12), 0);
+                  row.addView(t);
               }
 
-              private void download(Online.Track t, TextView action) {
+              private View card(Online.Track t, int width, List<Online.Track> order) {
+                  LinearLayout card = a.column();
+                  ImageView cover = new ImageView(a);
+                  art(cover, t, width);
+                  card.addView(cover, new LinearLayout.LayoutParams(width, width));
+                  TextView title = a.text(t.title, 14, a.TEXT);
+                  title.setTypeface(a.medium());
+                  title.setPadding(a.dp(2), a.dp(8), 0, 0);
+                  TextView artist = a.text(t.artist, 12, a.GRAY);
+                  artist.setPadding(a.dp(2), 0, 0, 0);
+                  a.single(title);
+                  a.single(artist);
+                  card.addView(title);
+                  card.addView(artist);
+                  titles.add(title);
+                  titleTracks.add(t);
+
+                  LinearLayout foot = new LinearLayout(a);
+                  foot.setGravity(Gravity.CENTER_VERTICAL);
+                  foot.setPadding(a.dp(2), 0, 0, 0);
+                  number(foot, Ic.PLAYS, t.plays);
+                  number(foot, Ic.DOWNLOAD, t.downloads);
+                  foot.addView(new View(a), new LinearLayout.LayoutParams(0, 1, 1));
+                  boolean saved = here(t) >= 0;
+                  ImageView get = a.icon(saved ? Ic.CHECK : Ic.DOWNLOAD, a.ACCENT, 8);
+                  get.setOnClickListener(v -> {
+                      if (here(t) < 0) download(t);
+                  });
+                  foot.addView(get, new LinearLayout.LayoutParams(a.dp(34), a.dp(34)));
+                  card.addView(foot);
+                  card.setOnClickListener(v -> play(t, order));
+                  return card;
+              }
+
+              /** The first tap plays, a second one opens the big player. */
+              private void play(Online.Track t, List<Online.Track> order) {
+                  if (a.service == null) return;
+                  ArrayList<Library.Song> queue = new ArrayList<>();
+                  int index = 0;
+                  for (Online.Track other : order) {
+                      long local = here(other);
+                      Library.Song s = local >= 0 ? a.find(local) : other.song();
+                      if (other == t) index = queue.size();
+                      queue.add(s);
+                  }
+                  Library.Song now = a.service.current();
+                  if (now != null && now.id == queue.get(index).id) {
+                      if (!a.service.isPlaying()) a.service.resume();
+                      a.openPlayer();
+                  } else {
+                      a.service.play(queue, index);
+                  }
+              }
+
+              /** Colours the name of the song that is playing. */
+              void mark(long id) {
+                  playing = id;
+                  for (int i = 0; i < titles.size(); i++) {
+                      Online.Track t = titleTracks.get(i);
+                      boolean on = id != 0 && (id == t.streamId()
+                              || id == Store.prefs(a).getLong("track_" + t.id, -1));
+                      titles.get(i).setTextColor(on ? a.ACCENT : a.TEXT);
+                  }
+              }
+
+              /** From the big player, for a song that is being streamed. */
+              void downloadStream(long streamId) {
+                  if (tracks == null) return;
+                  for (Online.Track t : tracks) {
+                      if (t.streamId() != streamId) continue;
+                      if (here(t) < 0) download(t);
+                      else a.toast(L.t("Eýýäm göçürilen", "Zaten indirildi", "Уже скачано",
+                              "Already downloaded"));
+                  }
+              }
+
+              boolean saved(long streamId) {
+                  long local = Store.prefs(a).getLong("track_" + (-streamId), -1);
+                  return local >= 0 && a.find(local) != null;
+              }
+
+              private void download(Online.Track t) {
                   if (!a.mayWrite()) return;
                   if (downloading > 0) {
                       a.toast(L.t("Bir aýdym göçürilýär", "Bir şarkı zaten iniyor",
@@ -3565,13 +4270,11 @@ jobs:
                       return;
                   }
                   downloading = 1;
-                  action.setTextSize(13);
-                  action.setText("0%");
+                  a.toast(L.t("Göçürilýär…", "İndiriliyor…", "Загрузка…", "Downloading…"));
                   a.net.execute(() -> {
                       String failed = null;
                       try {
-                          Online.download(a.getApplicationContext(), t, percent -> a.handler.post(() ->
-                                  action.setText(percent + "%")));
+                          Online.download(a.getApplicationContext(), t, percent -> {});
                       } catch (Exception e) {
                           failed = Account.explain(e);
                       }
@@ -3579,12 +4282,8 @@ jobs:
                       a.handler.post(() -> {
                           downloading = 0;
                           if (a.isDestroyed()) return;
+                          if (error == null) t.downloads++;
                           a.toast(error != null ? error : L.t("Göçürildi", "İndirildi", "Скачано",
-          HOTA_EOF
-      - name: Dosyalar 11
-        run: |
-          mkdir -p app/src/main/java/com/hota/music
-          cat >> app/src/main/java/com/hota/music/OnlinePage.java <<'HOTA_EOF'
                                   "Downloaded"));
                           a.reload();
                           draw();
@@ -3592,19 +4291,51 @@ jobs:
                   });
               }
 
-              /** Songs with a number instead of a name, or without artist or cover. */
-              private void incomplete() {
+              private void load() {
+                  if (loading || !Account.isMember(a)) return;
+                  loading = true;
+                  problem = "";
+                  a.net.execute(() -> {
+                      ArrayList<Online.Track> found = null;
+                      String failed = "";
+                      try {
+                          found = Online.list(a);
+                          Online.counts(a, found);
+                      } catch (Exception e) {
+                          failed = Account.explain(e);
+                      }
+                      final ArrayList<Online.Track> result = found;
+                      final String error = failed;
+                      a.handler.post(() -> {
+                          loading = false;
+                          if (result != null) tracks = result;
+                          problem = error;
+                          if (!a.isDestroyed()) draw();
+                      });
+                  });
+              }
+
+              /** The popular strip scrolls by itself, so swiping there must not change the tab. */
+              boolean onStrip(float x, float y) {
+                  if (strip == null || !strip.isShown()) return false;
+                  Rect r = new Rect();
+                  strip.getGlobalVisibleRect(r);
+                  return r.contains((int) x, (int) y);
+              }
+
+              // ---------------------------------------------------------------- recognition
+
+              /** Offers songs that look unfinished first. */
+              private void choose() {
                   ArrayList<Library.Song> songs = new ArrayList<>();
                   String unknown = L.t("Näbelli aýdymçy", "Bilinmeyen sanatçı",
                           "Неизвестный исполнитель", "Unknown artist");
                   for (Library.Song s : a.all) {
                       if (s.artist.equals(unknown) || s.title.matches("[0-9_\\- ]+")) songs.add(s);
                   }
+                  if (songs.isEmpty()) songs.addAll(a.all);
                   if (songs.isEmpty()) {
-                      a.toast(L.t("Hemmesi doly. Beýlekiler üçin ⋮ basyň.",
-                              "Eksik görünen yok. Diğerleri için şarkıdaki ⋮ menüsünü kullanın.",
-                              "Всё заполнено. Для других используйте ⋮.",
-                              "Nothing missing. Use ⋮ on a song."));
+                      a.toast(L.t("Aýdym ýok", "Şarkı yok", "Нет песен", "No songs"));
                       return;
                   }
                   String[] names = new String[songs.size()];
@@ -3613,48 +4344,94 @@ jobs:
                           names, -1, i -> lookup(songs.get(i)));
               }
 
-              /** Searches the internet; nothing changes until the user picks a result. */
+              /** Listens to the file and looks it up; nothing changes until the user agrees. */
               void lookup(Library.Song song) {
-                  String start = song.title.matches("[0-9_\\- ]+") ? "" : song.title;
-                  LinearLayout sheet = a.sheetBox(L.t("Internetden gözle", "İnternetten bilgi bul",
-                          "Найти в интернете", "Find online"));
-                  if (start.isEmpty()) {
-                      sheet.addView(a.text(L.t("Aýdymyň adyny ýazyň", "Bu ad bir numara; şarkının adını "
-                              + "veya sözlerinden birkaç kelimeyi yazın", "Введите название песни",
-                              "Type the song name"), 13, a.GRAY));
-                  }
-                  EditText words = a.field(start, L.t("Aýdym we aýdymçy", "Şarkı ve sanatçı",
-                          "Песня и исполнитель", "Song and artist"));
-                  words.setSingleLine(true);
-                  sheet.addView(words);
-                  sheet.addView(a.button(L.t("Gözle", "Ara", "Искать", "Search"), true, () -> {
-                      String q = words.getText().toString().trim();
-                      if (q.isEmpty()) return;
-                      hideKeys();
-                      ArrayList<Online.Info> found = new ArrayList<>();
-                      work(() -> found.addAll(Online.search(q)), () -> results(song, found));
-                  }));
-                  a.open(sheet);
-              }
-
-              private void results(Library.Song song, ArrayList<Online.Info> found) {
-                  if (found.isEmpty()) {
-                      a.toast(L.t("Tapylmady", "Sonuç bulunamadı", "Ничего не найдено", "No results"));
+                  if (listening) {
+                      a.toast(L.t("Garaşyň…", "Bekleyin…", "Подождите…", "Please wait…"));
                       return;
                   }
-                  String[] items = new String[found.size()];
-                  for (int i = 0; i < items.length; i++) {
-                      items[i] = found.get(i).artist + " – " + found.get(i).title;
+                  listening = true;
+                  LinearLayout sheet = a.sheetBox(L.t("Sesinden tanalýar", "Sesinden tanınıyor",
+                          "Распознаётся по звуку", "Recognizing"));
+                  sheet.addView(note(song.title, 13, a.GRAY));
+                  ProgressBar spin = new ProgressBar(a);
+                  spin.getIndeterminateDrawable().setTint(a.ACCENT);
+                  sheet.addView(spin, size(-1, a.dp(40), a.dp(12)));
+                  a.open(sheet);
+                  a.net.execute(() -> {
+                      ArrayList<Recognize.Info> found = null;
+                      String failed = null;
+                      try {
+                          found = Recognize.find(a.getApplicationContext(), song);
+                      } catch (Exception e) {
+                          failed = Account.explain(e);
+                      } catch (OutOfMemoryError e) {
+                          failed = "memory";
+                      }
+                      final ArrayList<Recognize.Info> result = found;
+                      final String error = failed;
+                      a.handler.post(() -> {
+                          listening = false;
+                          // closing the panel means the user no longer wants the answer
+                          if (a.isDestroyed() || !a.sheet.isOpen()) return;
+                          if (error != null) {
+                              a.sheet.close();
+                              a.toast(L.t("Bolmady: ", "Olmadı: ", "Ошибка: ", "Failed: ") + error);
+                          } else if (result.isEmpty()) {
+                              a.sheet.close();
+                              a.toast(L.t("Tanalmady. «Üýtget» bilen elde ýazyp bilersiňiz.",
+                                      "Tanınamadı. \"Düzenle\" ile elle yazabilirsin.",
+                                      "Не распознано. Измените вручную.",
+                                      "Not recognized. You can edit it by hand."));
+                          } else {
+                              preview(song, result, 0);
+                          }
+                      });
+                  });
+              }
+
+              private void preview(Library.Song song, ArrayList<Recognize.Info> found, int i) {
+                  Recognize.Info info = found.get(i);
+                  LinearLayout sheet = a.sheetBox(L.t("Tapyldy", "Bulundu", "Найдено", "Found")
+                          + (found.size() > 1 ? "  " + (i + 1) + "/" + found.size() : ""));
+                  ImageView cover = new ImageView(a);
+                  cover.setBackground(a.round((a.GRAY & 0x00FFFFFF) | 0x22000000, 20));
+                  cover.setClipToOutline(true);
+                  cover.setImageDrawable(new Wave());
+                  LinearLayout.LayoutParams p = size(a.dp(180), a.dp(180), a.dp(4));
+                  p.gravity = Gravity.CENTER_HORIZONTAL;
+                  sheet.addView(cover, p);
+                  TextView title = note(info.title, 18, a.TEXT);
+                  title.setTypeface(a.medium());
+                  sheet.addView(title);
+                  sheet.addView(note(info.artist, 14, a.GRAY));
+                  final byte[][] picture = {null};
+                  a.net.execute(() -> {
+                      byte[] data = Recognize.cover(info);
+                      Bitmap b = data == null ? null : Library.decode(data, a.dp(180));
+                      a.handler.post(() -> {
+                          if (b == null) return;
+                          picture[0] = data;
+                          cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                          cover.setImageBitmap(b);
+                      });
+                  });
+                  sheet.addView(a.button(L.t("Ulan", "Uygula", "Применить", "Apply"), true, () -> {
+                      try {
+                          if (picture[0] != null) Online.saveCover(a, song.id, picture[0]);
+                      } catch (java.io.IOException e) {
+                          a.toast("!");
+                      }
+                      Store.prefs(a).edit().putString("title_" + song.id, info.title)
+                              .putString("artist_" + song.id, info.artist).apply();
+                      a.sheet.close();
+                      a.reload();
+                  }));
+                  if (found.size() > 1) {
+                      sheet.addView(a.button(L.t("Başga netije", "Başka sonuç", "Другой вариант",
+                              "Another result"), false, () -> preview(song, found, (i + 1) % found.size())));
                   }
-                  a.choices(L.t("Dogrusyny saýlaň", "Doğru olanı seçin", "Выберите", "Pick the right one"),
-                          items, -1, i -> {
-                              Online.Info info = found.get(i);
-                              work(() -> {
-                                  if (info.art.length() > 0) Online.saveCover(a, song.id, info.art);
-                                  Store.prefs(a).edit().putString("title_" + song.id, info.title)
-                                          .putString("artist_" + song.id, info.artist).apply();
-                              }, a::reload);
-                          });
+                  a.open(sheet);
               }
 
               boolean savePhoto(android.net.Uri uri) {
@@ -3672,13 +4449,16 @@ jobs:
               }
 
               private void hideKeys() {
+          HOTA_EOF
+          mkdir -p app/src/main/java/com/hota/music
+          cat >> app/src/main/java/com/hota/music/OnlinePage.java <<'HOTA_EOF'
                   InputMethodManager keys = (InputMethodManager) a.getSystemService(
                           android.content.Context.INPUT_METHOD_SERVICE);
                   keys.hideSoftInputFromWindow(getWindowToken(), 0);
               }
           }
           HOTA_EOF
-      - name: Dosyalar 12
+      - name: Dosyalar 14
         run: |
           mkdir -p app/src/main/java/com/hota/music
           cat > app/src/main/java/com/hota/music/PlayerService.java <<'HOTA_EOF'
@@ -3715,6 +4495,11 @@ jobs:
               private Bitmap art;
               private int index = -1, audioSession, clicks, ticks, upcoming = -1;
               private boolean started, resumeOnFocus;
+              /** A streamed song is still connecting; wanted says whether to start it then. */
+              private boolean loading, wanted;
+              private int heard;
+              private Bitmap backdrop;
+              private int backdropColor;
               boolean shuffle, repeatOne, stopAfterSong;
               float speed = 1f;
               long sleepAt;
@@ -3761,6 +4546,7 @@ jobs:
                   public void run() {
                       if (isPlaying()) {
                           if (++ticks % 25 == 0) save();
+                          countListening();
                           // our own notification has to move its progress bar itself
                           if (ticks % 5 == 0 && started && coloured()) {
                               getSystemService(NotificationManager.class).notify(1, notification());
@@ -3768,7 +4554,8 @@ jobs:
                           int fade = Store.prefs(PlayerService.this).getInt("fade", 0) * 1000;
                           int left = player.getDuration() - player.getCurrentPosition();
                           if (fade > 0 && fading == null && !repeatOne && !stopAfterSong
-                                  && queue.size() > 1 && player.getDuration() > fade * 3
+                                  && queue.size() > 1 && current().id >= 0
+                                  && queue.get(nextIndex()).id >= 0 && player.getDuration() > fade * 3
                                   && left <= fade * speed) {
                               crossfade(fade);
                           }
@@ -3776,6 +4563,23 @@ jobs:
                       handler.postDelayed(this, 200);
                   }
               };
+
+              /** A shared song counts as listened to after half a minute. */
+              private void countListening() {
+                  Library.Song song = current();
+                  if (song == null || heard < 0) return;
+                  // a streamed song, or the downloaded copy of a shared one
+                  String shared = song.id < 0 ? String.valueOf(-song.id)
+                          : Store.prefs(this).getString("shared_" + song.id, null);
+                  if (shared == null) return;
+                  heard += 200;
+                  if (heard >= 30000 || player.getDuration() > 0 && heard >= player.getDuration() - 1000) {
+                      heard = -1;
+                      final String track = shared;
+                      final Context c = getApplicationContext();
+                      new Thread(() -> Online.count(c, track, "plays")).start();
+                  }
+              }
 
               @Override
               public IBinder onBind(Intent intent) { return binder; }
@@ -3894,9 +4698,10 @@ jobs:
               List<Library.Song> queue() { return queue; }
               int index() { return index; }
               Bitmap art() { return art; }
-              boolean isPlaying() { return player != null && player.isPlaying(); }
-              int position() { return player == null ? 0 : player.getCurrentPosition(); }
-              int duration() { return player == null ? 0 : player.getDuration(); }
+              boolean isPlaying() { return player != null && !loading && player.isPlaying(); }
+              int position() { return player == null || loading ? 0 : player.getCurrentPosition(); }
+              int duration() { return player == null || loading ? 0 : player.getDuration(); }
+              boolean loading() { return loading; }
 
               void play(List<Library.Song> songs, int i) {
                   ArrayList<Library.Song> copy = new ArrayList<>(songs);
@@ -3939,7 +4744,9 @@ jobs:
                   if (now == null) return;
                   ArrayList<Long> ids = new ArrayList<>();
                   for (Library.Song s : queue) ids.add(s.id);
-                  ArrayList<Library.Song> fresh = Library.pick(all, ids);
+                  ArrayList<Library.Song> known = new ArrayList<>(all);
+                  for (Library.Song s : queue) if (s.id < 0) known.add(s);
+                  ArrayList<Library.Song> fresh = Library.pick(known, ids);
                   int found = -1;
                   for (int i = 0; i < fresh.size(); i++) if (fresh.get(i).id == now.id) found = i;
                   if (found < 0) {
@@ -3964,7 +4771,8 @@ jobs:
                               .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
                       p.setWakeMode(getApplicationContext(), PowerManager.PARTIAL_WAKE_LOCK);
                       p.setDataSource(this, song.uri);
-                      p.prepare();
+                      // a song from the internet is prepared later, without freezing the screen
+                      if (song.id >= 0) p.prepare();
                       attachReverb(p);
                   } catch (Exception e) {
                       p.release();
@@ -4009,11 +4817,51 @@ jobs:
                       update();
                       return;
                   }
+                  loading = current().id < 0;
                   art = Library.cover(this, current(), 700);
                   metadata();
+                  heard = 0;
+                  if (current().id < 0) {
+                      stream();
+                      return;
+                  }
                   Store.played(this, current().id);
                   resume();
                   save();
+              }
+
+              private void stream() {
+                  wanted = true;
+                  player.setOnPreparedListener(m -> {
+                      if (m != player) return;
+                      loading = false;
+                      metadata();
+                      if (wanted) resume();
+                      else update();
+                  });
+                  player.setOnErrorListener((m, what, extra) -> {
+                      if (m != player) return true;
+                      releasePlayer();
+                      Toast.makeText(this, L.t("Internetden açylmady", "İnternetten açılamadı",
+                              "Не удалось загрузить", "Cannot stream"), Toast.LENGTH_SHORT).show();
+                      update();
+                      return true;
+                  });
+                  player.prepareAsync();
+                  Toast.makeText(this, L.t("Baglanýar…", "Bağlanıyor…", "Подключение…", "Connecting…"),
+                          Toast.LENGTH_SHORT).show();
+                  // show the player and the notification while the song connects
+                  startIfNeeded();
+                  update();
+              }
+
+              private void startIfNeeded() {
+                  if (started) return;
+                  Intent self = new Intent(this, PlayerService.class);
+                  if (Build.VERSION.SDK_INT >= 26) startForegroundService(self);
+                  else startService(self);
+                  started = true;
+                  foreground();
               }
 
               private void crossfade(int fade) {
@@ -4064,6 +4912,11 @@ jobs:
               }
 
               private void applySpeed() {
+          HOTA_EOF
+      - name: Dosyalar 15
+        run: |
+          mkdir -p app/src/main/java/com/hota/music
+          cat >> app/src/main/java/com/hota/music/PlayerService.java <<'HOTA_EOF'
                   // setting the speed on a paused player would start it
                   if (!isPlaying()) return;
                   try {
@@ -4136,28 +4989,23 @@ jobs:
                       return;
                   }
                   resumeOnFocus = false;
+                  if (loading) {
+                      wanted = true;
+                      return;
+                  }
                   if (audio.requestAudioFocus(focus, AudioManager.STREAM_MUSIC,
                           AudioManager.AUDIOFOCUS_GAIN) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
                       player.start();
-          HOTA_EOF
-      - name: Dosyalar 13
-        run: |
-          mkdir -p app/src/main/java/com/hota/music
-          cat >> app/src/main/java/com/hota/music/PlayerService.java <<'HOTA_EOF'
                       applySpeed();
                   }
-                  if (!started) {
-                      Intent self = new Intent(this, PlayerService.class);
-                      if (Build.VERSION.SDK_INT >= 26) startForegroundService(self);
-                      else startService(self);
-                      started = true;
-                  }
+                  startIfNeeded();
                   session.setActive(true);
                   update();
               }
 
               void pause() {
                   endFade();
+                  if (loading) wanted = false;
                   if (!isPlaying()) return;
                   player.pause();
                   save();
@@ -4165,7 +5013,7 @@ jobs:
               }
 
               void toggle() {
-                  if (isPlaying()) pause();
+                  if (isPlaying() || loading && wanted) pause();
                   else resume();
               }
 
@@ -4203,7 +5051,7 @@ jobs:
               }
 
               void seek(int ms) {
-                  if (player == null) return;
+                  if (player == null || loading) return;
                   endFade();
                   player.seekTo(ms);
                   update();
@@ -4238,18 +5086,38 @@ jobs:
                   return String.format(Locale.US, "%d:%02d", s / 60, s % 60);
               }
 
+              /** Cover colour that white text can be read on; black and white covers get violet. */
+              private static int tone(Bitmap art) {
+                  int color = Library.color(art);
+                  int r = (color >> 16) & 255, g = (color >> 8) & 255, b = color & 255;
+                  if (Math.max(r, Math.max(g, b)) - Math.min(r, Math.min(g, b)) < 26) return 0xFF4A2A9E;
+                  int bright = (r * 3 + g * 6 + b) / 10;
+                  if (bright > 92) {
+                      r = r * 92 / bright;
+                      g = g * 92 / bright;
+                      b = b * 92 / bright;
+                  }
+                  return 0xFF000000 | (r << 16) | (g << 8) | b;
+              }
+
+              /** Soft slope from the cover colour into a deeper shade of it. */
+              private Bitmap backdrop(int color) {
+                  if (backdrop != null && backdropColor == color) return backdrop;
+                  backdropColor = color;
+                  int deep = 0xFF000000 | ((color >> 1) & 0x7F7F7F);
+                  backdrop = Bitmap.createBitmap(96, 48, Bitmap.Config.ARGB_8888);
+                  android.graphics.Paint paint = new android.graphics.Paint();
+                  paint.setShader(new android.graphics.LinearGradient(0, 0, 96, 48, color, deep,
+                          android.graphics.Shader.TileMode.CLAMP));
+                  paint.setDither(true);
+                  new android.graphics.Canvas(backdrop).drawPaint(paint);
+                  return backdrop;
+              }
+
               private RemoteViews views(int layout, boolean big) {
                   Library.Song song = current();
                   RemoteViews v = new RemoteViews(getPackageName(), layout);
-                  // bright colours are darkened so that white text can be read
-                  int color = Library.color(art);
-                  int r = (color >> 16) & 255, g = (color >> 8) & 255, b = color & 255;
-                  int bright = (r * 3 + g * 6 + b) / 10;
-                  if (bright > 90) {
-                      color = 0xFF000000 | (r * 90 / bright << 16) | (g * 90 / bright << 8)
-                              | (b * 90 / bright);
-                  }
-                  v.setInt(R.id.bg, "setColorFilter", color);
+                  v.setImageViewBitmap(R.id.bg, backdrop(tone(art)));
                   v.setTextViewText(R.id.title, song == null ? "HoTa Music" : song.title);
                   v.setTextViewText(R.id.artist, song == null ? "" : song.artist);
                   if (art == null) {
@@ -4285,10 +5153,10 @@ jobs:
                           .setContentIntent(PendingIntent.getActivity(this, 0,
                                   new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE));
                   if (coloured() && Build.VERSION.SDK_INT >= 24) {
-                      b.setStyle(new Notification.DecoratedCustomViewStyle())
-                              .setCustomContentView(views(R.layout.notif, false))
+                      // no system style: our layout fills the whole notification
+                      b.setCustomContentView(views(R.layout.notif, false))
                               .setCustomBigContentView(views(R.layout.notif_big, true))
-                              .setOngoing(isPlaying())
+                              .setOngoing(isPlaying() || loading)
                               .setCategory(Notification.CATEGORY_TRANSPORT);
                   } else {
                       b.setLargeIcon(art)
@@ -4341,6 +5209,7 @@ jobs:
                   endFade();
                   if (player != null) player.release();
                   player = null;
+                  loading = false;
               }
 
               void close() {
@@ -4378,6 +5247,174 @@ jobs:
                   unregisterReceiver(noisy);
                   session.release();
                   super.onDestroy();
+              }
+          }
+          HOTA_EOF
+      - name: Dosyalar 16
+        run: |
+          mkdir -p app/src/main/java/com/hota/music
+          cat > app/src/main/java/com/hota/music/Recognize.java <<'HOTA_EOF'
+          package com.hota.music;
+
+          import android.content.Context;
+          import android.media.MediaCodec;
+          import android.media.MediaExtractor;
+          import android.media.MediaFormat;
+          import android.net.Uri;
+          import java.io.IOException;
+          import java.net.URLEncoder;
+          import java.nio.ByteBuffer;
+          import java.nio.ByteOrder;
+          import java.util.*;
+          import org.json.*;
+
+          /** Finds a song by its sound through AcoustID. Call from a background thread. */
+          final class Recognize {
+              private static final String KEY = "ERBRXbCH14";
+              private static final int SECONDS = 120;
+
+              static final class Info {
+                  String title, artist, group = "";
+              }
+
+              static ArrayList<Info> find(Context c, Library.Song song) throws Exception {
+                  short[][] sound = new short[1][];
+                  int[] size = new int[2];            // samples, rate
+                  decode(c, song.uri, sound, size);
+                  String print = size[1] == 0 ? null : Fingerprint.of(sound[0], size[0], size[1]);
+                  sound[0] = null;
+                  if (print == null) throw new IOException("audio");
+                  long seconds = song.duration > 0 ? song.duration / 1000 : size[0] / size[1];
+                  String body = "client=" + KEY + "&duration=" + seconds
+                          + "&meta=" + URLEncoder.encode("recordings releasegroups", "UTF-8")
+                          + "&fingerprint=" + print;
+                  JSONObject reply = new JSONObject(Account.http("https://api.acoustid.org/v2/lookup",
+                          "application/x-www-form-urlencoded", body));
+                  ArrayList<Info> out = new ArrayList<>();
+                  HashSet<String> seen = new HashSet<>();
+                  JSONArray results = reply.optJSONArray("results");
+                  for (int i = 0; results != null && i < results.length() && out.size() < 8; i++) {
+                      JSONObject result = results.getJSONObject(i);
+                      JSONArray list = result.optJSONArray("recordings");
+                      if (result.optDouble("score") < 0.4 || list == null) continue;
+                      for (int j = 0; j < list.length() && out.size() < 8; j++) {
+                          JSONObject r = list.getJSONObject(j);
+                          JSONArray artists = r.optJSONArray("artists");
+                          Info info = new Info();
+                          info.title = r.optString("title");
+                          if (info.title.isEmpty() || artists == null) continue;
+                          StringBuilder who = new StringBuilder();
+                          for (int k = 0; k < artists.length(); k++) {
+                              if (k > 0) who.append(", ");
+                              who.append(artists.getJSONObject(k).optString("name"));
+                          }
+                          info.artist = who.toString();
+                          JSONArray groups = r.optJSONArray("releasegroups");
+                          if (groups != null && groups.length() > 0) {
+                              info.group = groups.getJSONObject(0).optString("id");
+                          }
+                          if (seen.add((info.artist + "|" + info.title).toLowerCase(Locale.US))) {
+                              out.add(info);
+                          }
+                      }
+                  }
+                  return out;
+              }
+
+              /** A cover picture for a found song, or null. */
+              static byte[] cover(Info info) {
+                  try {
+                      String art = Online.artwork(info.artist + " " + info.title);
+                      if (art != null) return Online.bytes(art);
+                  } catch (Exception ignored) {}
+                  try {
+                      if (!info.group.isEmpty()) {
+                          return Online.bytes("https://coverartarchive.org/release-group/" + info.group
+                                  + "/front-500");
+                      }
+                  } catch (Exception ignored) {}
+                  return null;
+              }
+
+              /** Reads the first two minutes as mono 16 bit sound. */
+              private static void decode(Context c, Uri uri, short[][] out, int[] size)
+                      throws Exception {
+                  MediaExtractor source = new MediaExtractor();
+                  MediaCodec codec = null;
+                  try {
+                      source.setDataSource(c, uri, null);
+                      MediaFormat format = null;
+                      for (int i = 0; i < source.getTrackCount() && format == null; i++) {
+                          MediaFormat f = source.getTrackFormat(i);
+                          if (f.getString(MediaFormat.KEY_MIME).startsWith("audio/")) {
+                              source.selectTrack(i);
+                              format = f;
+                          }
+                      }
+                      if (format == null) throw new IOException("audio");
+                      int rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE);
+                      int channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
+                      boolean decimal = false;
+                      codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME));
+                      codec.configure(format, null, null, 0);
+                      codec.start();
+                      short[] sound = null;
+                      int count = 0, idle = 0;
+                      boolean fed = false;
+                      MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+                      while (idle < 500) {
+                          if (!fed) {
+                              int in = codec.dequeueInputBuffer(10000);
+                              if (in >= 0) {
+                                  ByteBuffer buffer = codec.getInputBuffer(in);
+                                  int n = source.readSampleData(buffer, 0);
+                                  if (n < 0) {
+                                      codec.queueInputBuffer(in, 0, 0, 0,
+                                              MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                                      fed = true;
+                                  } else {
+                                      codec.queueInputBuffer(in, 0, n, source.getSampleTime(), 0);
+                                      source.advance();
+                                  }
+                              }
+                          }
+                          int ready = codec.dequeueOutputBuffer(info, 10000);
+                          if (ready == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                              MediaFormat f = codec.getOutputFormat();
+                              rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE);
+                              channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
+                              // 4 means floating point samples
+                              decimal = f.containsKey("pcm-encoding") && f.getInteger("pcm-encoding") == 4;
+                          }
+                          if (ready < 0) {
+                              idle++;
+                              continue;
+                          }
+                          idle = 0;
+                          ByteBuffer data = codec.getOutputBuffer(ready);
+                          data.position(info.offset);
+                          data.limit(info.offset + info.size);
+                          data.order(ByteOrder.nativeOrder());
+                          if (sound == null) sound = new short[rate * SECONDS];
+                          int frame = channels * (decimal ? 4 : 2);
+                          while (data.remaining() >= frame && count < sound.length) {
+                              float sum = 0;
+                              for (int i = 0; i < channels; i++) {
+                                  sum += decimal ? data.getFloat() * 32767 : data.getShort();
+                              }
+                              sound[count++] = (short) Math.max(-32768, Math.min(32767, sum / channels));
+                          }
+                          codec.releaseOutputBuffer(ready, false);
+                          if (count >= sound.length
+                                  || (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break;
+                      }
+                      out[0] = sound;
+                      size[0] = count;
+                      size[1] = sound == null ? 0 : rate;
+                  } finally {
+                      if (codec != null) codec.release();
+                      source.release();
+                  }
               }
           }
           HOTA_EOF
@@ -4563,6 +5600,85 @@ jobs:
               }
           }
           HOTA_EOF
+      - name: Dosyalar 17
+        run: |
+          mkdir -p app/src/main/java/com/hota/music
+          cat > app/src/main/java/com/hota/music/SwipeLayout.java <<'HOTA_EOF'
+          package com.hota.music;
+
+          import android.content.Context;
+          import android.view.MotionEvent;
+          import android.view.VelocityTracker;
+          import android.view.ViewConfiguration;
+          import android.widget.FrameLayout;
+
+          /** The page area: a sideways drag moves to the neighbouring tab. */
+          final class SwipeLayout extends FrameLayout {
+              interface Listener {
+                  /** false while a touch at this point belongs to something that scrolls sideways */
+                  boolean allowed(float rawX, float rawY);
+                  boolean has(int direction);
+                  void go(int direction);
+              }
+
+              private final Listener listener;
+              private final int slop;
+              private float startX, startY;
+              private boolean dragging, blocked;
+              private VelocityTracker speed;
+
+              SwipeLayout(Context c, Listener listener) {
+                  super(c);
+                  this.listener = listener;
+                  slop = ViewConfiguration.get(c).getScaledTouchSlop();
+              }
+
+              @Override
+              public boolean onInterceptTouchEvent(MotionEvent e) {
+                  if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                      startX = e.getRawX();
+                      startY = e.getRawY();
+                      dragging = false;
+                      blocked = !listener.allowed(startX, startY);
+                  } else if (e.getActionMasked() == MotionEvent.ACTION_MOVE && !blocked) {
+                      float dx = Math.abs(e.getRawX() - startX), dy = Math.abs(e.getRawY() - startY);
+                      if (dy > slop && dy > dx) blocked = true;
+                      else if (dx > slop * 2 && dx > dy * 1.5f) dragging = true;
+                  }
+                  return dragging;
+              }
+
+              @Override
+              public boolean onTouchEvent(MotionEvent e) {
+                  float dx = e.getRawX() - startX;
+                  if (speed == null) speed = VelocityTracker.obtain();
+                  speed.addMovement(e);
+                  int action = e.getActionMasked();
+                  if (action == MotionEvent.ACTION_DOWN) return true;
+                  if (action == MotionEvent.ACTION_MOVE) {
+                      if (!dragging && !blocked && Math.abs(dx) > slop * 2
+                              && Math.abs(dx) > Math.abs(e.getRawY() - startY) * 1.5f) dragging = true;
+                      // at the first and last tab the page only gives a little
+                      if (dragging) setTranslationX(listener.has(dx < 0 ? 1 : -1) ? dx : dx * .2f);
+                      return true;
+                  }
+                  speed.computeCurrentVelocity(1000);
+                  float fling = speed.getXVelocity();
+                  speed.recycle();
+                  speed = null;
+                  int direction = dx < 0 ? 1 : -1;
+                  boolean far = Math.abs(dx) > getWidth() * .3f
+                          || Math.abs(fling) > 900 && fling * dx > 0;
+                  if (action == MotionEvent.ACTION_UP && dragging && far && listener.has(direction)) {
+                      listener.go(direction);
+                  } else {
+                      animate().translationX(0).setDuration(180).start();
+                  }
+                  dragging = false;
+                  return true;
+              }
+          }
+          HOTA_EOF
           mkdir -p app/src/main/java/com/hota/music
           cat > app/src/main/java/com/hota/music/Wave.java <<'HOTA_EOF'
           package com.hota.music;
@@ -4597,8 +5713,6 @@ jobs:
               @Override public int getOpacity() { return PixelFormat.OPAQUE; }
           }
           HOTA_EOF
-      - name: Dosyalar 14
-        run: |
           mkdir -p app/src/main/java/com/hota/music
           cat > app/src/main/java/com/hota/music/Widget.java <<'HOTA_EOF'
           package com.hota.music;
