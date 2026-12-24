@@ -1,0 +1,698 @@
+# HoTa Music - Telegram admin boty.
+# Her 5 minutdan Telegram-yn habarlaryny barlap, mp3 ýükleýär / pozýar / adyny üýtgedýär.
+# Secrets: TG_BOT_TOKEN, TG_ADMIN_ID  (GITHUB_TOKEN awtomatik)
+name: HoTa Telegram Bot
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: hota-telegram-bot
+  cancel-in-progress: false
+
+jobs:
+  bot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - name: Run bot
+        env:
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_ADMIN_ID: ${{ secrets.TG_ADMIN_ID }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cat > bot.py <<'PYEOF'
+          """HoTa Music Telegram admin bot. Runs from GitHub Actions every few minutes.
+
+          Only the admin (TG_ADMIN_ID) is answered. The songs live in the release "songs".
+          """
+          import json
+          import os
+          import re
+          import sys
+          import unicodedata
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          TOKEN = os.environ.get('TG_BOT_TOKEN', '').strip()
+          ADMIN = os.environ.get('TG_ADMIN_ID', '').strip()
+          GH = os.environ.get('GH_TOKEN', '').strip()
+          REPO = os.environ.get('GITHUB_REPOSITORY', 'hotamusic19-dev/HoTaMusic')
+          LIMIT = 20 * 1024 * 1024
+          AUDIO = ('mp3', 'm4a', 'ogg', 'flac', 'wav', 'aac')
+          PICS = ('jpg', 'jpeg', 'png', 'webp')
+          MIME = {'mp3': 'audio/mpeg', 'm4a': 'audio/mp4', 'ogg': 'audio/ogg', 'flac': 'audio/flac',
+                  'wav': 'audio/wav', 'aac': 'audio/aac'}
+
+          HELP = (
+              "🎵 HoTa Music admin boty\n\n"
+              "• mp3 iber (caption hökman däl: Aýdymçy - Ady - Žanr). Ady, žanry we kapagy özüm "
+              "tapyp online-a ýükleýärin.\n"
+              "• Surat iber + caption «Aýdymçy - Ady» ýazsaň, şol aýdymyň kapagy çalşylýar.\n"
+              "• /liste - online aýdymlar\n"
+              "• /sil ady (ýa-da /liste-däki nomer) - aýdymy kapagy bilen pozýar\n"
+              "• /ad köne ady | Aýdymçy - Täze ady - Žanr - adyny üýtgedýär\n\n"
+              "Bot her 5 minutdan barlaýar, jogap biraz gijä galyp biler."
+          )
+
+          GENRE_BUTTONS = ['Pop', 'Rap', 'Rock', 'Dance', 'RnB', 'Electronic', 'Folk', 'Latin', 'Jazz',
+                           'Classical', 'Hits']
+
+          GENRES = {
+              'hip-hop/rap': 'Rap', 'hip-hop': 'Rap', 'rap': 'Rap', 'rap/hiphop': 'Rap', 'hiphop': 'Rap',
+              'r&b/soul': 'RnB', 'r&b': 'RnB', 'rnb': 'RnB', 'soul': 'RnB', 'pop': 'Pop',
+              'singer/songwriter': 'Pop', 'rock': 'Rock', 'dance': 'Dance', 'electronic': 'Electronic',
+              'electro': 'Electronic', 'alternative': 'Alternative', 'latin': 'Latin',
+              'latinmusic': 'Latin', 'country': 'Country', 'jazz': 'Jazz', 'classical': 'Classical',
+              'reggae': 'Reggae', 'folk': 'Folk', 'metal': 'Metal', 'blues': 'Blues',
+              'soundtrack': 'Soundtrack', 'films/games': 'Soundtrack', 'k-pop': 'K Pop', 'indie': 'Indie',
+          }
+
+          ID3G = ['Blues', 'Classic Rock', 'Country', 'Dance', 'Disco', 'Funk', 'Grunge', 'Hip-Hop',
+                  'Jazz', 'Metal', 'New Age', 'Oldies', 'Other', 'Pop', 'R&B', 'Rap', 'Reggae', 'Rock',
+                  'Techno', 'Industrial', 'Alternative', 'Ska', 'Death Metal', 'Pranks', 'Soundtrack',
+                  'Euro-Techno', 'Ambient', 'Trip-Hop', 'Vocal', 'Jazz+Funk', 'Fusion', 'Trance',
+                  'Classical', 'Instrumental', 'Acid', 'House', 'Game', 'Sound Clip', 'Gospel', 'Noise',
+                  'Alt. Rock', 'Bass', 'Soul', 'Punk', 'Space', 'Meditative', 'Instrumental Pop',
+                  'Instrumental Rock', 'Ethnic', 'Gothic', 'Darkwave', 'Techno-Industrial', 'Electronic',
+                  'Pop-Folk', 'Eurodance', 'Dream', 'Southern Rock', 'Comedy', 'Cult', 'Gangsta', 'Top 40',
+                  'Christian Rap', 'Pop/Funk', 'Jungle', 'Native American', 'Cabaret', 'New Wave',
+                  'Psychadelic', 'Rave', 'Showtunes', 'Trailer', 'Lo-Fi', 'Tribal', 'Acid Punk',
+                  'Acid Jazz', 'Polka', 'Retro', 'Musical', 'Rock & Roll', 'Hard Rock']
+
+
+          class Fail(Exception):
+              """A problem that is told to the admin as it is."""
+
+
+          # ---------------------------------------------------------------- web
+
+          def http(method, url, data=None, headers=None, timeout=60):
+              h = {'User-Agent': 'HoTaMusicBot'}
+              h.update(headers or {})
+              req = urllib.request.Request(url, data=data, method=method, headers=h)
+              try:
+                  with urllib.request.urlopen(req, timeout=timeout) as r:
+                      return r.read()
+              except urllib.error.HTTPError as e:
+                  body = e.read()[:300].decode('utf-8', 'replace')
+                  raise RuntimeError('HTTP %d %s' % (e.code, body))
+
+
+          def tg(method, **p):
+              raw = http('POST', 'https://api.telegram.org/bot%s/%s' % (TOKEN, method),
+                         json.dumps(p).encode(), {'Content-Type': 'application/json'}, timeout=70)
+              j = json.loads(raw)
+              if not j.get('ok'):
+                  raise RuntimeError(str(j.get('description')))
+              return j['result']
+
+
+          def say(chat, text, reply=None, keyboard=None):
+              p = {'chat_id': chat, 'text': text[:4000], 'disable_web_page_preview': True}
+              if reply:
+                  p['reply_to_message_id'] = reply
+                  p['allow_sending_without_reply'] = True
+              if keyboard:
+                  p['reply_markup'] = {'inline_keyboard': keyboard}
+              return tg('sendMessage', **p)
+
+
+          def fetch_tg(file_id):
+              try:
+                  f = tg('getFile', file_id=file_id)
+              except RuntimeError as e:
+                  if 'too big' in str(e):
+                      raise Fail('⚠ Faýl 20 MB-dan uly, Telegram boty ony alyp bilmeýär.')
+                  raise
+              if f.get('file_size', 0) > LIMIT:
+                  raise Fail('⚠ Faýl 20 MB-dan uly, Telegram boty ony alyp bilmeýär.')
+              return http('GET', 'https://api.telegram.org/file/bot%s/%s' % (TOKEN, f['file_path']),
+                          timeout=180)
+
+
+          def gh(method, path, body=None):
+              url = path if path.startswith('http') else 'https://api.github.com/repos/%s%s' % (REPO, path)
+              h = {'Authorization': 'Bearer ' + GH, 'Accept': 'application/vnd.github+json',
+                   'X-GitHub-Api-Version': '2022-11-28'}
+              data = None
+              if body is not None:
+                  data = json.dumps(body).encode()
+                  h['Content-Type'] = 'application/json'
+              raw = http(method, url, data, h)
+              return json.loads(raw) if raw.strip() else None
+
+
+          def retry(job, tries=3):
+              for i in range(tries):
+                  try:
+                      return job()
+                  except RuntimeError as e:
+                      if i == tries - 1 or not re.search(r'HTTP 5\d\d|timed out|reset', str(e)):
+                          raise
+
+
+          # ---------------------------------------------------------------- names
+
+          TURKMEN = {'ç': 'c', 'Ç': 'C', 'ä': 'a', 'Ä': 'A', 'ž': 'z', 'Ž': 'Z', 'ň': 'n', 'Ň': 'N',
+                     'ö': 'o', 'Ö': 'O', 'ş': 's', 'Ş': 'S', 'ü': 'u', 'Ü': 'U', 'ý': 'y', 'Ý': 'Y',
+                     'ı': 'i', 'İ': 'I', 'ğ': 'g', 'Ğ': 'G'}
+          CYRILLIC = dict(zip('абвгдежзийклмнопрстуфхцчшщыэюя',
+                              ['a', 'b', 'v', 'g', 'd', 'e', 'zh', 'z', 'i', 'y', 'k', 'l', 'm', 'n', 'o',
+                               'p', 'r', 's', 't', 'u', 'f', 'h', 'ts', 'ch', 'sh', 'sch', 'y', 'e', 'yu',
+                               'ya']))
+
+
+          def ascii_name(s):
+              out = []
+              for ch in s or '':
+                  low = ch.lower()
+                  if ch in TURKMEN:
+                      out.append(TURKMEN[ch])
+                  elif low in CYRILLIC:
+                      t = CYRILLIC[low]
+                      out.append(t.capitalize() if ch != low else t)
+                  elif low == 'ё':
+                      out.append('yo')
+                  elif low in 'ъь':
+                      pass
+                  else:
+                      out.append(ch)
+              s = ''.join(out)
+              s = unicodedata.normalize('NFD', s)
+              s = ''.join(c for c in s if not unicodedata.combining(c))
+              s = re.sub(r'[^A-Za-z0-9 ]', ' ', s)
+              return re.sub(r'\s+', ' ', s).strip()
+
+
+          def norm(s):
+              return re.sub(r'[^a-z0-9]', '', (s or '').lower())
+
+
+          def base_of(name):
+              return name.rsplit('.', 1)[0] if '.' in name else name
+
+
+          def ext_of(name):
+              return name.rsplit('.', 1)[1].lower() if '.' in name else ''
+
+
+          def shown(name):
+              return base_of(name).replace('.', ' ').replace('_', ' ').strip()
+
+
+          def parse_song(name):
+              p = [x.strip() for x in re.split(r'\s+-\s+', shown(name))]
+              if len(p) >= 3:
+                  return p[0], ' - '.join(p[1:-1]), p[-1]
+              if len(p) == 2:
+                  return p[0], p[1], ''
+              return '', p[0], ''
+
+
+          def split_caption(t):
+              t = (t or '').replace('–', ' - ').replace('—', ' - ')
+              t = re.sub(r'\s+', ' ', t).strip()
+              return [x.strip() for x in t.split(' - ') if x.strip()]
+
+
+          def clean_genre(g):
+              if not g:
+                  return None
+              k = g.strip().lower().replace(' ', '')
+              if k in GENRES:
+                  return GENRES[k]
+              if k in ('worldwide', 'world', 'music', 'other', 'unknown', 'misc'):
+                  return None
+              a = ascii_name(g)[:24].strip()
+              return a.title() if a.islower() else (a or None)
+
+
+          # ---------------------------------------------------------------- tags
+
+          def syncsafe(b):
+              n = 0
+              for x in b:
+                  n = (n << 7) | (x & 0x7F)
+              return n
+
+
+          def decode_text(body):
+              enc, t = body[0], body[1:]
+              codec = {0: 'latin-1', 1: 'utf-16', 2: 'utf-16-be', 3: 'utf-8'}.get(enc, 'latin-1')
+              try:
+                  s = t.decode(codec, 'replace')
+              except Exception:
+                  s = t.decode('latin-1', 'replace')
+              return s.replace('\x00', '').strip()
+
+
+          def id3(data):
+              out = {}
+              if len(data) < 10 or data[:3] != b'ID3':
+                  return out
+              ver = data[3]
+              end = min(10 + syncsafe(data[6:10]), len(data))
+              pos = 10
+              if data[5] & 0x40 and ver >= 3:
+                  pos += (4 + int.from_bytes(data[10:14], 'big')) if ver == 3 else syncsafe(data[10:14])
+              idlen, hdr = (3, 6) if ver == 2 else (4, 10)
+              names = {b'TIT2': 'title', b'TT2': 'title', b'TPE1': 'artist', b'TP1': 'artist',
+                       b'TCON': 'genre', b'TCO': 'genre'}
+              while pos + hdr <= end:
+                  fid = data[pos:pos + idlen]
+                  if not fid or fid[0] == 0:
+                      break
+                  if ver == 2:
+                      size = int.from_bytes(data[pos + 3:pos + 6], 'big')
+                  elif ver == 4:
+                      size = syncsafe(data[pos + 4:pos + 8])
+                  else:
+                      size = int.from_bytes(data[pos + 4:pos + 8], 'big')
+                  body = data[pos + hdr:pos + hdr + size]
+                  pos += hdr + size
+                  key = names.get(fid)
+                  if key and body:
+                      out[key] = decode_text(body)
+              return out
+
+
+          def id3_genre(g):
+              if not g:
+                  return None
+              m = re.match(r'^\((\d+)\)(.*)$', g) or re.match(r'^(\d+)$', g)
+              if m:
+                  n = int(m.group(1))
+                  rest = m.group(2).strip() if m.lastindex and m.lastindex >= 2 else ''
+                  return rest or (ID3G[n] if n < len(ID3G) else None)
+              return g
+
+
+          # ---------------------------------------------------------------- catalogue lookup
+
+          def stripped(t):
+              return re.sub(r'\(.*?\)|\[.*?\]', '', t or '').split(' - ')[0].strip()
+
+
+          def match(artist, title, a2, t2):
+              na, nb = norm(artist), norm(a2)
+              if not na or not nb or not (na in nb or nb in na):
+                  return False
+              ta, tb = norm(stripped(title)), norm(stripped(t2))
+              if not ta or not tb:
+                  return False
+              if ta == tb:
+                  return True
+              short, long_ = (ta, tb) if len(ta) <= len(tb) else (tb, ta)
+              return len(short) >= 5 and long_.startswith(short)
+
+
+          def itunes(artist, title):
+              q = urllib.parse.urlencode({'term': artist + ' ' + title, 'entity': 'song',
+                                          'media': 'music', 'limit': 10})
+              j = json.loads(http('GET', 'https://itunes.apple.com/search?' + q, timeout=30))
+              for r in j.get('results', []):
+                  if match(artist, title, r.get('artistName', ''), r.get('trackName', '')):
+                      art = (r.get('artworkUrl100') or '').replace('100x100bb', '600x600bb')
+                      return {'genre': r.get('primaryGenreName'), 'cover': art or None, 'from': 'iTunes'}
+              return None
+
+
+          def deezer(artist, title):
+              q = urllib.parse.urlencode({'q': 'artist:"%s" track:"%s"' % (artist, title), 'limit': 5})
+              j = json.loads(http('GET', 'https://api.deezer.com/search?' + q, timeout=30))
+              for r in j.get('data', []):
+                  if match(artist, title, (r.get('artist') or {}).get('name', ''), r.get('title', '')):
+                      alb = r.get('album') or {}
+                      genre = None
+                      try:
+                          g = json.loads(http('GET', 'https://api.deezer.com/album/%s' % alb['id'],
+                                              timeout=30))['genres']['data']
+                          genre = g[0]['name']
+                      except Exception:
+                          pass
+                      return {'genre': genre, 'cover': alb.get('cover_xl') or alb.get('cover_big'),
+                              'from': 'Deezer'}
+              return None
+
+
+          def lookup(artist, title):
+              found = {}
+              for finder in (itunes, deezer):
+                  try:
+                      r = finder(artist, title)
+                  except Exception as e:
+                      print('lookup failed:', finder.__name__, e)
+                      r = None
+                  if not r:
+                      continue
+                  if not found.get('cover') and r.get('cover'):
+                      found['cover'], found['from'] = r['cover'], r['from']
+                  if not found.get('genre') and clean_genre(r.get('genre')):
+                      found['genre'] = r['genre']
+                  if found.get('cover') and found.get('genre'):
+                      break
+              return found
+
+
+          def get_cover(url):
+              try:
+                  data = http('GET', url, timeout=40)
+              except Exception as e:
+                  print('cover download failed:', e)
+                  return None
+              return data if data[:2] == b'\xff\xd8' and len(data) < 5 * 1024 * 1024 else None
+
+
+          # ---------------------------------------------------------------- release
+
+          _rid = []
+
+
+          def rid():
+              if not _rid:
+                  _rid.append(gh('GET', '/releases/tags/songs')['id'])
+              return _rid[0]
+
+
+          def assets():
+              out, page = [], 1
+              while True:
+                  part = gh('GET', '/releases/%d/assets?per_page=100&page=%d' % (rid(), page))
+                  out += part
+                  if len(part) < 100:
+                      break
+                  page += 1
+              return [a for a in out if a.get('state', 'uploaded') == 'uploaded']
+
+
+          def songs(items=None):
+              items = items if items is not None else assets()
+              s = [a for a in items if ext_of(a['name']) in AUDIO]
+              s.sort(key=lambda a: a.get('created_at', ''), reverse=True)
+              return s
+
+
+          def pics_for(audio, items):
+              key = norm(base_of(audio['name']))
+              return [a for a in items if ext_of(a['name']) in PICS and norm(base_of(a['name'])) == key]
+
+
+          def find_song(artist, title, items=None):
+              for a in songs(items):
+                  x, y, _ = parse_song(a['name'])
+                  if norm(x) == norm(artist) and norm(y) == norm(title):
+                      return a
+              return None
+
+
+          def put(name, data, ctype):
+              url = 'https://uploads.github.com/repos/%s/releases/%d/assets?name=%s' % (
+                  REPO, rid(), urllib.parse.quote(name))
+              h = {'Authorization': 'Bearer ' + GH, 'Accept': 'application/vnd.github+json',
+                   'Content-Type': ctype}
+              return retry(lambda: json.loads(http('POST', url, data, h, timeout=300)))
+
+
+          def remove(asset):
+              gh('DELETE', '/releases/assets/%d' % asset['id'])
+
+
+          # ---------------------------------------------------------------- the work
+
+          def audio_of(m):
+              a = m.get('audio')
+              if a:
+                  return a
+              d = m.get('document')
+              if d and (d.get('mime_type', '').startswith('audio')
+                        or ext_of(d.get('file_name', '')) in AUDIO):
+                  return d
+              return None
+
+
+          def audio_ext(a):
+              e = ext_of(a.get('file_name', ''))
+              if e in AUDIO:
+                  return e
+              mime = (a.get('mime_type') or '').lower()
+              for k, v in (('mpeg', 'mp3'), ('mp4', 'm4a'), ('m4a', 'm4a'), ('ogg', 'ogg'),
+                           ('flac', 'flac'), ('wav', 'wav'), ('aac', 'aac')):
+                  if k in mime:
+                      return v
+              return 'mp3'
+
+
+          def resolve(m, a, data, ext):
+              cap = split_caption(m.get('caption'))
+              artist = title = genre = None
+              if len(cap) >= 2:
+                  artist, title = cap[0], cap[1]
+                  genre = cap[2] if len(cap) >= 3 else None
+              tags = id3(data) if ext == 'mp3' else {}
+              if not (artist and title):
+                  artist = a.get('performer') or tags.get('artist')
+                  title = a.get('title') or tags.get('title')
+                  if title and not artist:
+                      p = split_caption(title)
+                      if len(p) >= 2:
+                          artist, title = p[0], ' - '.join(p[1:])
+                  if not (artist and title) and a.get('file_name'):
+                      p = split_caption(base_of(a['file_name']).replace('_', ' '))
+                      if len(p) >= 2:
+                          artist, title = p[0], p[1]
+              if not (artist and title):
+                  raise Fail('❓ Aýdymyň adyny tapyp bilmedim. Faýly täzeden iber we caption-a ýaz:\n'
+                             'Aýdymçy - Ady')
+              if not genre and tags.get('genre'):
+                  genre = id3_genre(tags['genre'])
+              return artist.strip(), title.strip(), clean_genre(genre)
+
+
+          def do_audio(chat, m, choice=None):
+              a = audio_of(m)
+              ext = audio_ext(a)
+              data = fetch_tg(a['file_id'])
+              artist, title, genre = resolve(m, a, data, ext)
+              A, T = ascii_name(artist)[:60].strip(), ascii_name(title)[:60].strip()
+              if not A or not T:
+                  raise Fail('⚠ Aýdymçynyň ýa-da aýdymyň ady harp/san bolmaly (ASCII). Caption-da '
+                             'ýazyp täzeden iber.')
+              items = assets()
+              if find_song(A, T, items):
+                  say(chat, 'ℹ Eýýäm bar: %s - %s' % (A, T), m['message_id'])
+                  return
+              info = lookup(artist, title)
+              genre = choice or genre or clean_genre(info.get('genre'))
+              if not genre:
+                  rows = [GENRE_BUTTONS[i:i + 3] for i in range(0, len(GENRE_BUTTONS), 3)]
+                  say(chat, '🎼 %s - %s\nŽanry tapylmady, saýla:' % (A, T), m['message_id'],
+                      [[{'text': g, 'callback_data': 'g:' + g} for g in row] for row in rows])
+                  return
+              base = '%s - %s - %s' % (A, T, genre)
+              cover = get_cover(info['cover']) if info.get('cover') else None
+              made = None
+              try:
+                  if cover:
+                      made = put(base + '.jpg', cover, 'image/jpeg')
+                  put('%s.%s' % (base, ext), data, MIME.get(ext, 'application/octet-stream'))
+              except Exception:
+                  if made:
+                      try:
+                          remove(made)
+                      except Exception:
+                          pass
+                  raise
+              note = ('🖼 kapak: ' + info['from']) if cover else (
+                  '🖼 kapak tapylmady. Surat iber we caption-a ýaz: %s - %s' % (A, T))
+              say(chat, '✅ %s\n%s' % (base, note), m['message_id'])
+
+
+          def do_photo(chat, m):
+              if m.get('photo'):
+                  fid = m['photo'][-1]['file_id']
+              else:
+                  fid = m['document']['file_id']
+              cap = split_caption(m.get('caption'))
+              if len(cap) < 2:
+                  t = (m.get('reply_to_message') or {}).get('text') or ''
+                  if t.startswith('✅'):
+                      cap = split_caption(t.split('\n')[0][1:])
+              if len(cap) < 2:
+                  say(chat, '❓ Haýsy aýdym üçin? Suratyň caption-yna ýaz: Aýdymçy - Ady', m['message_id'])
+                  return
+              items = assets()
+              song = find_song(ascii_name(cap[0]), ascii_name(cap[1]), items)
+              if not song:
+                  say(chat, '❓ Beýle aýdym online-da ýok: %s - %s' % (cap[0], cap[1]), m['message_id'])
+                  return
+              data = fetch_tg(fid)
+              if data[:2] != b'\xff\xd8':
+                  raise Fail('⚠ Surat JPEG bolmaly. Telegram-da «Surat» hökmünde iber (faýl däl).')
+              for old in pics_for(song, items):
+                  remove(old)
+              put(base_of(song['name']) + '.jpg', data, 'image/jpeg')
+              say(chat, '✅ Kapak çalşyldy: %s' % shown(song['name']), m['message_id'])
+
+
+          def erase(song, items):
+              for p in pics_for(song, items):
+                  remove(p)
+              remove(song)
+
+
+          def command(chat, m, text):
+              cmd, _, arg = text.strip().partition(' ')
+              cmd, arg = cmd.split('@')[0].lower(), arg.strip()
+              mid = m['message_id']
+              if cmd in ('/start', '/help'):
+                  say(chat, HELP)
+              elif cmd == '/liste':
+                  items = songs()
+                  if not items:
+                      say(chat, 'Heniz aýdym ýok.')
+                      return
+                  lines = ['%d. %s' % (i + 1, shown(a['name'])) for i, a in enumerate(items)]
+                  chunk = '🎵 Online: %d aýdym\n' % len(items)
+                  for line in lines:
+                      if len(chunk) + len(line) > 3500:
+                          say(chat, chunk)
+                          chunk = ''
+                      chunk += line + '\n'
+                  say(chat, chunk)
+              elif cmd == '/sil':
+                  if not arg:
+                      say(chat, 'Ulanyş: /sil aýdymyň ady (ýa-da /liste-däki nomer)', mid)
+                      return
+                  items = songs()
+                  if arg.isdigit():
+                      n = int(arg)
+                      found = [items[n - 1]] if 1 <= n <= len(items) else []
+                  else:
+                      found = [a for a in items if norm(arg) in norm(shown(a['name']))]
+                  if not found:
+                      say(chat, '❓ Tapylmady: ' + arg, mid)
+                  elif len(found) > 8:
+                      say(chat, '⚠ %d aýdym gabat geldi, adyny has anyk ýaz.' % len(found), mid)
+                  else:
+                      say(chat, 'Haýsysy pozulsyn?', mid, [[{
+                          'text': '🗑 ' + shown(a['name'])[:55], 'callback_data': 'd:%d' % a['id']}]
+                          for a in found])
+              elif cmd == '/ad':
+                  old, bar, new = arg.partition('|')
+                  if not bar or not old.strip() or not new.strip():
+                      say(chat, 'Ulanyş: /ad köne ady | Aýdymçy - Täze ady - Žanr', mid)
+                      return
+                  items = assets()
+                  found = [a for a in songs(items) if norm(old) in norm(shown(a['name']))]
+                  if len(found) != 1:
+                      say(chat, '❓ %d aýdym gabat geldi, anyk bir aýdym bolmaly.' % len(found), mid)
+                      return
+                  song = found[0]
+                  p = split_caption(new)
+                  if len(p) < 2:
+                      say(chat, '⚠ Täze ady şeýle ýaz: Aýdymçy - Ady (- Žanr)', mid)
+                      return
+                  A, T = ascii_name(p[0])[:60], ascii_name(p[1])[:60]
+                  _, _, g0 = parse_song(song['name'])
+                  G = clean_genre(p[2]) if len(p) >= 3 else (g0 or 'Pop')
+                  if not A or not T or not G:
+                      raise Fail('⚠ Ady harp/san bolmaly (ASCII).')
+                  other = find_song(A, T, items)
+                  if other and other['id'] != song['id']:
+                      say(chat, 'ℹ Şeýle aýdym eýýäm bar: %s - %s' % (A, T), mid)
+                      return
+                  base = '%s - %s - %s' % (A, T, G)
+                  pics = pics_for(song, items)
+                  for x in [song] + pics:
+                      gh('PATCH', '/releases/assets/%d' % x['id'],
+                         {'name': '%s.%s' % (base, ext_of(x['name'])), 'label': ''})
+                  say(chat, '✅ %s\n→ %s' % (shown(song['name']), base), mid)
+              else:
+                  say(chat, HELP)
+
+
+          def callback(cb):
+              chat = cb['from']['id']
+              data = cb.get('data', '')
+              msg = cb.get('message') or {}
+              try:
+                  tg('answerCallbackQuery', callback_query_id=cb['id'])
+              except Exception:
+                  pass
+              if data.startswith('d:'):
+                  items = assets()
+                  song = next((a for a in songs(items) if a['id'] == int(data[2:])), None)
+                  text = '🗑 Eýýäm pozulan.'
+                  if song:
+                      erase(song, items)
+                      text = '🗑 Pozuldy: ' + shown(song['name'])
+                  tg('editMessageText', chat_id=msg['chat']['id'], message_id=msg['message_id'], text=text)
+              elif data.startswith('g:'):
+                  orig = msg.get('reply_to_message')
+                  if not orig or not audio_of(orig):
+                      raise Fail('⚠ Aýdymy täzeden iber.')
+                  tg('editMessageText', chat_id=msg['chat']['id'], message_id=msg['message_id'],
+                     text='⏳ %s saýlandy, ýüklenýär…' % data[2:])
+                  do_audio(chat, orig, choice=clean_genre(data[2:]))
+
+
+          def handle(u):
+              if u.get('callback_query'):
+                  cb = u['callback_query']
+                  if str(cb['from']['id']) == ADMIN:
+                      callback(cb)
+                  return
+              m = u.get('message')
+              if not m or str(m.get('from', {}).get('id')) != ADMIN:
+                  return
+              chat = m['chat']['id']
+              if audio_of(m):
+                  do_audio(chat, m)
+              elif m.get('photo') or (m.get('document') or {}).get('mime_type', '').startswith('image/'):
+                  do_photo(chat, m)
+              elif (m.get('text') or '').startswith('/'):
+                  command(chat, m, m['text'])
+              elif m.get('text'):
+                  say(chat, HELP)
+
+
+          def tell(u, text):
+              who = (u.get('message') or (u.get('callback_query') or {})).get('from') or {}
+              try:
+                  say(who.get('id') or ADMIN, text)
+              except Exception as e:
+                  print('could not tell:', e)
+
+
+          def main():
+              if not (TOKEN and ADMIN and GH):
+                  print('TG_BOT_TOKEN, TG_ADMIN_ID we GITHUB_TOKEN gerek (Secrets).')
+                  return 1
+              ups = tg('getUpdates', limit=50, timeout=0, allowed_updates=['message', 'callback_query'])
+              print('updates:', len(ups))
+              for u in ups:
+                  try:
+                      handle(u)
+                  except Fail as e:
+                      tell(u, str(e))
+                  except Exception as e:
+                      print('error:', repr(e))
+                      tell(u, '⚠ Ýalňyşlyk: ' + str(e)[:300])
+                  try:
+                      tg('getUpdates', offset=u['update_id'] + 1, limit=1, timeout=0)
+                  except Exception as e:
+                      print('confirm failed:', e)
+              return 0
+
+
+          if __name__ == '__main__':
+              sys.exit(main())
+          PYEOF
+          python3 bot.py
