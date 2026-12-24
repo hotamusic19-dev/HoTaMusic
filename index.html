@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="tk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HoTa Music</title>
+<meta name="description" content="HoTa Music - aýdym diňlemegiň täze usuly. Android üçin mugt programma.">
+<meta name="theme-color" content="#100B1F">
+<meta property="og:title" content="HoTa Music">
+<meta property="og:description" content="Aýdym diňlemegiň täze usuly. Android üçin mugt programma.">
+<style>
+:root{
+  --bg:#100B1F; --panel:#1A1330; --line:#2B2147; --text:#F3EFFC; --mute:#A79FC2;
+  --pink:#FF5C8A; --violet:#7C4DFF;
+}
+*{box-sizing:border-box;margin:0}
+html{scroll-behavior:smooth}
+body{background:var(--bg);color:var(--text);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  -webkit-font-smoothing:antialiased}
+a{color:inherit}
+.wrap{max-width:760px;margin:0 auto;padding:0 16px}
+header{display:flex;align-items:center;justify-content:space-between;padding:16px 0}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:19px;letter-spacing:.2px}
+.langs{display:flex;gap:4px;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:3px}
+.langs button{all:unset;cursor:pointer;font-size:13px;font-weight:600;color:var(--mute);padding:5px 10px;border-radius:999px}
+.langs button[aria-pressed=true]{background:var(--violet);color:#fff}
+.hero{text-align:center;padding:36px 0 28px}
+.logo{display:block;margin:0 auto 22px}
+.logo rect{transform-box:fill-box;transform-origin:center;animation:dance 1.3s ease-in-out infinite}
+.logo rect:nth-child(2){animation-delay:-.2s}.logo rect:nth-child(3){animation-delay:-.45s}
+.logo rect:nth-child(4){animation-delay:-.7s}.logo rect:nth-child(5){animation-delay:-.95s}
+@keyframes dance{0%,100%{transform:scaleY(.62)}50%{transform:scaleY(1)}}
+@media (prefers-reduced-motion:reduce){.logo rect{animation:none}}
+h1{font-size:clamp(34px,8vw,52px);line-height:1.1;letter-spacing:-.5px}
+h1 span{background:linear-gradient(90deg,var(--violet),var(--pink));-webkit-background-clip:text;background-clip:text;color:transparent}
+.lead{color:var(--mute);font-size:18px;max-width:520px;margin:14px auto 26px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:52px;padding:0 28px;border-radius:14px;
+  background:linear-gradient(90deg,var(--violet),var(--pink));color:#fff;text-decoration:none;font-weight:700;font-size:17px;
+  box-shadow:0 8px 28px rgba(124,77,255,.35)}
+.btn:active{transform:translateY(1px)}
+.note{color:var(--mute);font-size:14px;margin-top:12px}
+h2{font-size:24px;margin:44px 0 16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px}
+.card b{display:block;margin-bottom:4px}
+.card p{color:var(--mute);font-size:15px}
+ol{list-style:none;counter-reset:s;display:grid;gap:10px;padding:0}
+ol li{counter-increment:s;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px 14px 56px;position:relative}
+ol li:before{content:counter(s);position:absolute;left:14px;top:50%;transform:translateY(-50%);width:30px;height:30px;border-radius:50%;
+  background:var(--violet);display:grid;place-items:center;font-weight:700;font-size:15px}
+.qr{display:flex;flex-direction:column;align-items:center;gap:10px;margin-top:8px}
+#qr{background:#fff;padding:12px;border-radius:14px;min-height:60px;min-width:60px}
+footer{margin:48px 0 32px;color:var(--mute);font-size:14px;text-align:center}
+footer a{color:var(--text)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <svg width="28" height="22" viewBox="0 0 60 44" aria-hidden="true"><defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#7C4DFF"/><stop offset="1" stop-color="#FF5C8A"/></linearGradient></defs>
+        <g fill="url(#g)"><rect x="2" y="14" width="8" height="16" rx="4"/><rect x="15" y="6" width="8" height="32" rx="4"/><rect x="28" y="0" width="8" height="44" rx="4"/><rect x="41" y="8" width="8" height="28" rx="4"/><rect x="54" y="16" width="6" height="12" rx="3"/></g></svg>
+      HoTa Music
+    </div>
+    <div class="langs" role="group" aria-label="Language">
+      <button data-l="tk">TK</button><button data-l="ru">RU</button><button data-l="tr">TR</button><button data-l="en">EN</button>
+    </div>
+  </header>
+
+  <section class="hero">
+    <svg class="logo" width="150" height="110" viewBox="0 0 60 44" role="img" aria-label="HoTa Music">
+      <defs><linearGradient id="g2" x1="0" x2="1"><stop offset="0" stop-color="#7C4DFF"/><stop offset="1" stop-color="#FF5C8A"/></linearGradient></defs>
+      <rect x="2" y="14" width="8" height="16" rx="4" fill="#F3EFFC"/>
+      <rect x="15" y="6" width="8" height="32" rx="4" fill="#F3EFFC"/>
+      <rect x="28" y="0" width="8" height="44" rx="4" fill="url(#g2)"/>
+      <rect x="41" y="8" width="8" height="28" rx="4" fill="#F3EFFC"/>
+      <rect x="54" y="16" width="6" height="12" rx="3" fill="#F3EFFC"/>
+    </svg>
+    <h1 data-t="title"></h1>
+    <p class="lead" data-t="lead"></p>
+    <a class="btn" id="dl" href="#" rel="noopener"><span data-t="download"></span></a>
+    <p class="note" data-t="note"></p>
+  </section>
+
+  <h2 data-t="whyH"></h2>
+  <div class="grid">
+    <div class="card"><b data-t="f1h"></b><p data-t="f1p"></p></div>
+    <div class="card"><b data-t="f2h"></b><p data-t="f2p"></p></div>
+    <div class="card"><b data-t="f3h"></b><p data-t="f3p"></p></div>
+    <div class="card"><b data-t="f4h"></b><p data-t="f4p"></p></div>
+    <div class="card"><b data-t="f5h"></b><p data-t="f5p"></p></div>
+    <div class="card"><b data-t="f6h"></b><p data-t="f6p"></p></div>
+  </div>
+
+  <h2 data-t="howH"></h2>
+  <ol>
+    <li data-t="s1"></li><li data-t="s2"></li><li data-t="s3"></li><li data-t="s4"></li>
+  </ol>
+
+  <section id="qrBox">
+    <h2 data-t="qrH"></h2>
+    <div class="qr"><div id="qr"></div><p class="note" data-t="qrP"></p></div>
+  </section>
+
+  <footer>
+    <p><span data-t="join"></span> <a id="tg" href="#" rel="noopener">Telegram</a></p>
+    <p style="margin-top:6px">© HoTa Music</p>
+  </footer>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>
+// ---- Change only this line when the download address changes (e.g. a GitHub release link) ----
+var DOWNLOAD_URL = "https://t.me/HoTa_music19";
+var CHANNEL_URL  = "https://t.me/HoTa_music19";
+
+var T = {
+ tk:{title:'Aýdym diňlemegiň <span>täze usuly</span>',lead:'HoTa Music - Android üçin mugt aýdym diňleýji. Telefondaky aýdymlaryň we online aýdymlar bir ýerde.',
+  download:'Programmany ýükle',note:'Android 6.0 we ondan ýokary. APK faýl, Telegram kanalymyzdan alynýar.',
+  whyH:'Näme üçin HoTa Music?',
+  f1h:'Online aýdymlar',f1p:'Täze aýdymlary göni diňle ýa-da telefonyňa ýükläp internetsiz diňle.',
+  f2h:'Kilit ekranynda oýnadyjy',f2p:'Ekran gulplanan wagty hem aýdymy dolandyr.',
+  f3h:'Ekwalaýzer',f3p:'Sesi öz höwesiňe görä sazla.',
+  f4h:'Halanlar we sanawlar',f4p:'Halanlaryňy sakla, öz sanawlaryňy düz.',
+  f5h:'Aýdymçy sahypalary',f5p:'Aýdymçylary yzarla we olaryň aýdymlaryny bir ýerde gör.',
+  f6h:'Widgetler',f6p:'Baş ekrandan aýdymy dolandyr.',
+  howH:'Nähili gurnamaly?',
+  s1:'«Programmany ýükle» düwmesine bas we APK faýlyny telefonyňa ýükle.',
+  s2:'Faýly aç. Telefon «Näbelli çeşmeden gurnama» ygtyýaryny soraýar, rugsat ber.',
+  s3:'Google Play Protect duýduryş berse, «Ýöne gurna» saýla.',
+  s4:'Programmany aç, hasap döret we diňlemäge başla.',
+  qrH:'QR kod bilen aç',qrP:'Telefonyň kamerasy bilen skanirle.',join:'Täzelikler we täze wersiýalar:'},
+ ru:{title:'Новый способ <span>слушать музыку</span>',lead:'HoTa Music - бесплатный музыкальный плеер для Android. Песни с телефона и онлайн в одном месте.',
+  download:'Скачать приложение',note:'Android 6.0 и выше. APK-файл берётся из нашего Telegram-канала.',
+  whyH:'Почему HoTa Music?',
+  f1h:'Онлайн-песни',f1p:'Слушайте новинки сразу или скачивайте и слушайте без интернета.',
+  f2h:'Плеер на экране блокировки',f2p:'Управляйте музыкой при заблокированном экране.',
+  f3h:'Эквалайзер',f3p:'Настройте звук под себя.',
+  f4h:'Избранное и плейлисты',f4p:'Сохраняйте любимое и создавайте свои списки.',
+  f5h:'Страницы исполнителей',f5p:'Подписывайтесь на исполнителей и смотрите их песни в одном месте.',
+  f6h:'Виджеты',f6p:'Управляйте музыкой с главного экрана.',
+  howH:'Как установить?',
+  s1:'Нажмите «Скачать приложение» и загрузите APK-файл.',
+  s2:'Откройте файл. Телефон попросит разрешить установку из неизвестных источников, разрешите.',
+  s3:'Если Google Play Protect покажет предупреждение, выберите «Всё равно установить».',
+  s4:'Откройте приложение, создайте аккаунт и слушайте.',
+  qrH:'Открыть по QR-коду',qrP:'Наведите камеру телефона.',join:'Новости и новые версии:'},
+ tr:{title:'Müzik dinlemenin <span>yeni yolu</span>',lead:'HoTa Music, Android için ücretsiz müzik çalar. Telefondaki ve online şarkılar tek yerde.',
+  download:'Uygulamayı indir',note:'Android 6.0 ve üzeri. APK dosyası Telegram kanalımızdan alınır.',
+  whyH:'Neden HoTa Music?',
+  f1h:'Online şarkılar',f1p:'Yeni şarkıları hemen dinle ya da indirip internetsiz dinle.',
+  f2h:'Kilit ekranı oynatıcısı',f2p:'Ekran kilitliyken müziği yönet.',
+  f3h:'Ekolayzır',f3p:'Sesi kendine göre ayarla.',
+  f4h:'Favoriler ve listeler',f4p:'Sevdiklerini kaydet, kendi listelerini oluştur.',
+  f5h:'Sanatçı sayfaları',f5p:'Sanatçıları takip et, şarkılarını tek yerde gör.',
+  f6h:'Widget\'lar',f6p:'Ana ekrandan müziği yönet.',
+  howH:'Nasıl kurulur?',
+  s1:'«Uygulamayı indir» düğmesine bas ve APK dosyasını telefonuna indir.',
+  s2:'Dosyayı aç. Telefon «Bilinmeyen kaynaklardan yükleme» izni isteyecek, izin ver.',
+  s3:'Google Play Protect uyarı verirse «Yine de yükle»yi seç.',
+  s4:'Uygulamayı aç, hesap oluştur ve dinlemeye başla.',
+  qrH:'QR kodla aç',qrP:'Telefon kameranla tara.',join:'Haberler ve yeni sürümler:'},
+ en:{title:'A new way to <span>listen to music</span>',lead:'HoTa Music is a free music player for Android. Songs from your phone and online songs in one place.',
+  download:'Download the app',note:'Android 6.0 or newer. The APK file comes from our Telegram channel.',
+  whyH:'Why HoTa Music?',
+  f1h:'Online songs',f1p:'Stream new songs right away, or download them and listen offline.',
+  f2h:'Lock screen player',f2p:'Control the music while the screen is locked.',
+  f3h:'Equalizer',f3p:'Shape the sound the way you like it.',
+  f4h:'Favorites and playlists',f4p:'Save what you love and build your own lists.',
+  f5h:'Artist pages',f5p:'Follow artists and see all their songs in one place.',
+  f6h:'Widgets',f6p:'Control playback from your home screen.',
+  howH:'How to install',
+  s1:'Tap “Download the app” and save the APK file to your phone.',
+  s2:'Open the file. Your phone will ask to allow installs from unknown sources, allow it.',
+  s3:'If Google Play Protect shows a warning, choose “Install anyway”.',
+  s4:'Open the app, create an account and start listening.',
+  qrH:'Open with a QR code',qrP:'Scan it with your phone camera.',join:'News and new versions:'}
+};
+function setLang(l){
+  if(!T[l]) l='tk';
+  document.documentElement.lang=l;
+  document.querySelectorAll('[data-t]').forEach(function(e){e.innerHTML=T[l][e.getAttribute('data-t')]||''});
+  document.querySelectorAll('.langs button').forEach(function(b){b.setAttribute('aria-pressed',b.dataset.l===l)});
+  try{localStorage.setItem('hota_lang',l)}catch(e){}
+}
+document.querySelectorAll('.langs button').forEach(function(b){b.onclick=function(){setLang(b.dataset.l)}});
+document.getElementById('dl').href=DOWNLOAD_URL;
+document.getElementById('tg').href=CHANNEL_URL;
+var saved=null; try{saved=localStorage.getItem('hota_lang')}catch(e){}
+var nav=(navigator.language||'tk').slice(0,2).toLowerCase();
+setLang(saved||((nav==='ru'||nav==='tr')?nav:'tk'));
+try{ if(typeof QRCode==='undefined') throw 0; new QRCode(document.getElementById('qr'),{text:location.href.indexOf('http')===0?location.href:DOWNLOAD_URL,width:160,height:160,correctLevel:QRCode.CorrectLevel.M}) }
+catch(e){ document.getElementById('qrBox').style.display='none' }
+</script>
+</body>
+</html>
