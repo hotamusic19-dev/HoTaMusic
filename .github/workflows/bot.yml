@@ -96,16 +96,26 @@ jobs:
 
           # ---------------------------------------------------------------- web
 
-          def http(method, url, data=None, headers=None, timeout=60):
+          def http(method, url, data=None, headers=None, timeout=60, tries=3):
               h = {'User-Agent': 'HoTaMusicBot'}
               h.update(headers or {})
-              req = urllib.request.Request(url, data=data, method=method, headers=h)
-              try:
-                  with urllib.request.urlopen(req, timeout=timeout) as r:
-                      return r.read()
-              except urllib.error.HTTPError as e:
-                  body = e.read()[:300].decode('utf-8', 'replace')
-                  raise RuntimeError('HTTP %d %s' % (e.code, body))
+              for i in range(tries):
+                  req = urllib.request.Request(url, data=data, method=method, headers=h)
+                  try:
+                      with urllib.request.urlopen(req, timeout=timeout) as r:
+                          return r.read()
+                  except urllib.error.HTTPError as e:
+                      body = e.read()[:300].decode('utf-8', 'replace')
+                      if e.code >= 500 and i < tries - 1:
+                          time.sleep(2 * (i + 1))
+                          continue
+                      raise RuntimeError('HTTP %d %s' % (e.code, body))
+                  except (urllib.error.URLError, OSError) as e:
+                      # a dropped connection (reset by peer, timeout): wait a little and try again
+                      if i == tries - 1:
+                          raise
+                      print('network trouble, trying again:', e)
+                      time.sleep(2 * (i + 1))
 
 
           def tg(method, **p):
@@ -217,6 +227,11 @@ jobs:
               if len(p) == 2:
                   return p[0], p[1], ''
               return '', p[0], ''
+
+
+          def main_artist(a):
+              a = re.sub(r'\s*[\(\[]\s*(?:feat|ft|featuring)\b.*?[\)\]]', '', a or '', flags=re.I)
+              return re.split(r'\s+(?:feat\.?|ft\.?|featuring)\s+', a, flags=re.I)[0].strip()
 
 
           def split_caption(t):
@@ -384,7 +399,7 @@ jobs:
               return _rid[0]
 
 
-          def assets():
+          def assets(raw=False):
               out, page = [], 1
               while True:
                   part = gh('GET', '/releases/%d/assets?per_page=100&page=%d' % (rid(), page))
@@ -392,7 +407,7 @@ jobs:
                   if len(part) < 100:
                       break
                   page += 1
-              return [a for a in out if a.get('state', 'uploaded') == 'uploaded']
+              return out if raw else [a for a in out if a.get('state', 'uploaded') == 'uploaded']
 
 
           def songs(items=None):
@@ -420,7 +435,25 @@ jobs:
                   REPO, rid(), urllib.parse.quote(name))
               h = {'Authorization': 'Bearer ' + GH, 'Accept': 'application/vnd.github+json',
                    'Content-Type': ctype}
-              return retry(lambda: json.loads(http('POST', url, data, h, timeout=300)))
+              last = None
+              for i in range(3):
+                  try:
+                      return json.loads(http('POST', url, data, h, timeout=300, tries=1))
+                  except Exception as e:
+                      last = e
+                      print('upload failed:', e)
+                      time.sleep(3)
+                      # a half-sent or a finished copy of this file may be there now
+                      try:
+                          for a in assets(raw=True):
+                              if norm(a['name']) != norm(name):
+                                  continue
+                              if a.get('state', 'uploaded') == 'uploaded' and a.get('size') == len(data):
+                                  return a
+                              remove(a)
+                      except Exception as e2:
+                          print('cleanup failed:', e2)
+              raise last
 
 
           def remove(asset):
@@ -475,7 +508,7 @@ jobs:
                              'Aýdymçy - Ady')
               if not genre and tags.get('genre'):
                   genre = id3_genre(tags['genre'])
-              return artist.strip(), title.strip(), clean_genre(genre)
+              return main_artist(artist), title.strip(), clean_genre(genre)
 
 
           def do_audio(chat, m, choice=None):
@@ -531,7 +564,7 @@ jobs:
                   say(chat, '❓ Haýsy aýdym üçin? Suratyň caption-yna ýaz: Aýdymçy - Ady', m['message_id'])
                   return
               items = assets()
-              song = find_song(ascii_name(cap[0]), ascii_name(cap[1]), items)
+              song = find_song(ascii_name(main_artist(cap[0])), ascii_name(cap[1]), items)
               if not song:
                   say(chat, '❓ Beýle aýdym online-da ýok: %s - %s' % (cap[0], cap[1]), m['message_id'])
                   return
@@ -708,7 +741,10 @@ jobs:
                           tell(u, str(e))
                       except Exception as e:
                           print('error:', repr(e))
-                          tell(u, '⚠ Ýalňyşlyk: ' + str(e)[:300])
+                          if isinstance(e, OSError):
+                              tell(u, '⚠ Baglanyşyk kesildi. Faýly täzeden iber.')
+                          else:
+                              tell(u, '⚠ Ýalňyşlyk: ' + str(e)[:300])
                       offset = u['update_id'] + 1
               if offset is not None:
                   try:
