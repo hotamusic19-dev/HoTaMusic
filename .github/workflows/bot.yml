@@ -1,11 +1,11 @@
 # HoTa Music - Telegram admin boty.
-# Her 5 minutda başlap ~4,5 minut Telegram-y diňleýär (jogap birnäçe sekuntda), mp3 ýükleýär / pozýar / adyny üýtgedýär.
+# Her 10 minutda başlap ~55 minut Telegram-y diňleýär (jogap birnäçe sekuntda), mp3 ýükleýär / pozýar / adyny üýtgedýär.
 # Secrets: TG_BOT_TOKEN, TG_ADMIN_ID  (GITHUB_TOKEN awtomatik)
 name: HoTa Telegram Bot
 
 on:
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: '*/10 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -18,7 +18,7 @@ concurrency:
 jobs:
   bot:
     runs-on: ubuntu-latest
-    timeout-minutes: 14
+    timeout-minutes: 70
     steps:
       - name: Run bot
         env:
@@ -31,6 +31,7 @@ jobs:
 
           Only the admin (TG_ADMIN_ID) is answered. The songs live in the release "songs".
           """
+          import difflib
           import json
           import os
           import re
@@ -47,7 +48,7 @@ jobs:
           REPO = os.environ.get('GITHUB_REPOSITORY', 'hotamusic19-dev/HoTaMusic')
           LIMIT = 20 * 1024 * 1024
           # how long one run keeps listening (the next scheduled run takes over after it)
-          RUN_SECONDS = int(os.environ.get('BOT_SECONDS', '275'))
+          RUN_SECONDS = int(os.environ.get('BOT_SECONDS', str(55 * 60 - 20)))
           AUDIO = ('mp3', 'm4a', 'ogg', 'flac', 'wav', 'aac')
           PICS = ('jpg', 'jpeg', 'png', 'webp')
           MIME = {'mp3': 'audio/mpeg', 'm4a': 'audio/mp4', 'ogg': 'audio/ogg', 'flac': 'audio/flac',
@@ -57,11 +58,13 @@ jobs:
               "🎵 HoTa Music admin boty\n\n"
               "• mp3 iber (caption hökman däl: Aýdymçy - Ady - Žanr). Ady, žanry we kapagy özüm "
               "tapyp online-a ýükleýärin.\n"
+              "• Diňe «Aýdymçy - Ady» ýazsaň, katalogda tapylan žanry we kapagy görkezýärin.\n"
               "• Surat iber + caption «Aýdymçy - Ady» ýazsaň, şol aýdymyň kapagy çalşylýar.\n"
-              "• /liste - online aýdymlar\n"
+              "• /liste - online aýdymlar (🖼✗ = kapagy ýok)\n"
+              "• /kapak - kapagy ýok aýdymlara kapak gözleýär (/kapak ady - diňe biri)\n"
               "• /sil ady (ýa-da /liste-däki nomer) - aýdymy kapagy bilen pozýar\n"
               "• /ad köne ady | Aýdymçy - Täze ady - Žanr - adyny üýtgedýär\n\n"
-              "Bot her 5 minutdan barlaýar, jogap biraz gijä galyp biler."
+              "Bot ýüklenýän wagty birnäçe sekunt gidýär."
           )
 
           GENRE_BUTTONS = ['Pop', 'Rap', 'Rock', 'Dance', 'RnB', 'Electronic', 'Folk', 'Latin', 'Jazz',
@@ -318,10 +321,14 @@ jobs:
               return re.sub(r'\(.*?\)|\[.*?\]', '', t or '').split(' - ')[0].strip()
 
 
-          def match(artist, title, a2, t2):
+          def match(artist, title, a2, t2, loose=False):
               na, nb = norm(artist), norm(a2)
-              if not na or not nb or not (na in nb or nb in na):
+              if not na or not nb:
                   return False
+              if not (na in nb or nb in na):
+                  # a small spelling slip in the artist is fine when asked loosely
+                  if not loose or difflib.SequenceMatcher(None, na, nb).ratio() < 0.8:
+                      return False
               ta, tb = norm(stripped(title)), norm(stripped(t2))
               if not ta or not tb:
                   return False
@@ -331,22 +338,26 @@ jobs:
               return len(short) >= 5 and long_.startswith(short)
 
 
-          def itunes(artist, title):
-              q = urllib.parse.urlencode({'term': artist + ' ' + title, 'entity': 'song',
-                                          'media': 'music', 'limit': 10})
+          def itunes(artist, title, loose=False):
+              q = urllib.parse.urlencode({'term': title if loose else artist + ' ' + title,
+                                          'entity': 'song', 'media': 'music',
+                                          'limit': 25 if loose else 10})
               j = json.loads(http('GET', 'https://itunes.apple.com/search?' + q, timeout=30))
               for r in j.get('results', []):
-                  if match(artist, title, r.get('artistName', ''), r.get('trackName', '')):
+                  if match(artist, title, r.get('artistName', ''), r.get('trackName', ''), loose):
                       art = (r.get('artworkUrl100') or '').replace('100x100bb', '600x600bb')
                       return {'genre': r.get('primaryGenreName'), 'cover': art or None, 'from': 'iTunes'}
               return None
 
 
-          def deezer(artist, title):
-              q = urllib.parse.urlencode({'q': 'artist:"%s" track:"%s"' % (artist, title), 'limit': 5})
+          def deezer(artist, title, loose=False):
+              q = urllib.parse.urlencode({
+                  'q': 'track:"%s"' % title if loose else 'artist:"%s" track:"%s"' % (artist, title),
+                  'limit': 25 if loose else 5})
               j = json.loads(http('GET', 'https://api.deezer.com/search?' + q, timeout=30))
               for r in j.get('data', []):
-                  if match(artist, title, (r.get('artist') or {}).get('name', ''), r.get('title', '')):
+                  if match(artist, title, (r.get('artist') or {}).get('name', ''), r.get('title', ''),
+                           loose):
                       alb = r.get('album') or {}
                       genre = None
                       try:
@@ -362,20 +373,24 @@ jobs:
 
           def lookup(artist, title):
               found = {}
-              for finder in (itunes, deezer):
-                  try:
-                      r = finder(artist, title)
-                  except Exception as e:
-                      print('lookup failed:', finder.__name__, e)
-                      r = None
-                  if not r:
-                      continue
-                  if not found.get('cover') and r.get('cover'):
-                      found['cover'], found['from'] = r['cover'], r['from']
-                  if not found.get('genre') and clean_genre(r.get('genre')):
-                      found['genre'] = r['genre']
+              for loose in (False, True):
+                  # the loose round (title only, small spelling slips) only fills what is still missing
                   if found.get('cover') and found.get('genre'):
                       break
+                  for finder in (itunes, deezer):
+                      try:
+                          r = finder(artist, title, loose)
+                      except Exception as e:
+                          print('lookup failed:', finder.__name__, e)
+                          r = None
+                      if not r:
+                          continue
+                      if not found.get('cover') and r.get('cover'):
+                          found['cover'], found['from'] = r['cover'], r['from']
+                      if not found.get('genre') and clean_genre(r.get('genre')):
+                          found['genre'] = r['genre']
+                      if found.get('cover') and found.get('genre'):
+                          break
               return found
 
 
@@ -594,7 +609,10 @@ jobs:
                   if not items:
                       say(chat, 'Heniz aýdym ýok.')
                       return
-                  lines = ['%d. %s' % (i + 1, shown(a['name'])) for i, a in enumerate(items)]
+                  have = {norm(base_of(a['name'])) for a in assets() if ext_of(a['name']) in PICS}
+                  lines = ['%d. %s%s' % (i + 1, shown(a['name']),
+                                         '' if norm(base_of(a['name'])) in have else ' 🖼✗')
+                           for i, a in enumerate(items)]
                   chunk = '🎵 Online: %d aýdym\n' % len(items)
                   for line in lines:
                       if len(chunk) + len(line) > 3500:
@@ -602,6 +620,40 @@ jobs:
                           chunk = ''
                       chunk += line + '\n'
                   say(chat, chunk)
+              elif cmd == '/kapak':
+                  items = assets()
+                  have = {norm(base_of(a['name'])) for a in items if ext_of(a['name']) in PICS}
+                  todo = [a for a in songs(items) if norm(base_of(a['name'])) not in have]
+                  if arg:
+                      todo = [a for a in todo if norm(arg) in norm(shown(a['name']))]
+                  if not todo:
+                      say(chat, '✅ Kapagy ýok aýdym ýok.' if not arg else '❓ Kapagy ýok şeýle aýdym ýok.',
+                          mid)
+                      return
+                  say(chat, '⏳ %d aýdym üçin kapak gözlenýär…' % len(todo), mid)
+                  good, bad = [], []
+                  for a in todo[:40]:
+                      artist, title, _ = parse_song(a['name'])
+                      try:
+                          info = lookup(artist, title)
+                          cover = get_cover(info['cover']) if info.get('cover') else None
+                          if cover:
+                              put(base_of(a['name']) + '.jpg', cover, 'image/jpeg')
+                              good.append(shown(a['name']))
+                          else:
+                              bad.append(shown(a['name']))
+                      except Exception as e:
+                          print('kapak failed:', repr(e))
+                          bad.append(shown(a['name']))
+                  text = '🖼 Kapak goşuldy: %d' % len(good)
+                  if good:
+                      text += '\n' + '\n'.join('✅ ' + x for x in good)
+                  if bad:
+                      text += '\n\nTapylmady (surat iber, caption: Aýdymçy - Ady, ýa-da /ad bilen adyny düzelt):\n'
+                      text += '\n'.join('❌ ' + x for x in bad)
+                  if len(todo) > 40:
+                      text += '\n\nGalanlar üçin /kapak-y ýene ýaz.'
+                  say(chat, text)
               elif cmd == '/sil':
                   if not arg:
                       say(chat, 'Ulanyş: /sil aýdymyň ady (ýa-da /liste-däki nomer)', mid)
@@ -654,6 +706,32 @@ jobs:
                   say(chat, HELP)
 
 
+          def preview(chat, m, text):
+              p = split_caption(text)
+              if len(p) < 2:
+                  say(chat, HELP)
+                  return
+              artist, title = main_artist(p[0]), p[1]
+              A, T = ascii_name(artist), ascii_name(title)
+              info = lookup(artist, title)
+              genre = clean_genre(info.get('genre'))
+              lines = ['🔎 %s - %s' % (artist, title), 'Žanr: %s' % (genre or 'tapylmady'),
+                       'Kapak: %s' % (info.get('from') if info.get('cover') else 'tapylmady')]
+              if not info:
+                  lines.append('Katalogda tapylmady, ýazylyşyny barla.')
+              if A and T and find_song(A, T):
+                  lines.append('✅ Eýýäm online-da bar.')
+              else:
+                  lines.append('mp3-i iber, özüm ýükleýärin.')
+              if info.get('cover'):
+                  try:
+                      tg('sendPhoto', chat_id=chat, photo=info['cover'], caption='\n'.join(lines))
+                      return
+                  except Exception as e:
+                      print('photo failed:', e)
+              say(chat, '\n'.join(lines), m['message_id'])
+
+
           def callback(cb):
               chat = cb['from']['id']
               data = cb.get('data', '')
@@ -696,7 +774,7 @@ jobs:
               elif (m.get('text') or '').startswith('/'):
                   command(chat, m, m['text'])
               elif m.get('text'):
-                  say(chat, HELP)
+                  preview(chat, m, m['text'])
 
 
           def tell(u, text):
